@@ -1,49 +1,26 @@
 import { ApiError,Button,EmptyState,ErrorNotice,Loading,Notice } from "@cadence/screen-ui";
 import { useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState } from "react";
 import { patchRoute } from "../../bridge/route";
-import { markUnreachable,routable,scopeError,useHostDirty,useScope } from "../../bridge/scope";
+import { findReadObservation,getScope,markUnreachable,routable,scopeError,useHostDirty,useScope } from "../../bridge/scope";
+import type { Section } from "../../bridge/services";
 import Broadcasts from "./Broadcasts";
 import AiAgent from "./AiAgent";
 import Connection from "./Connection";
-import { readPreferences,savePreferences,type Preferences,type Provider,type SavedPreferences } from "./preferences";
+import { parsePreferencesReceipt,readPreferences,savePreferences,type Preferences,type Provider,type SavedPreferences } from "./preferences";
 import Inbox, { type InboxQueue } from "./Inbox";
 import Templates,{ type Recipient } from "./Templates";
 import "./waba.css";
 
-const tools = [
-  { id: "templates", en: "Templates", zh: "訊息範本" },
-  { id: "broadcasts", en: "Broadcasts", zh: "群發訊息" },
-  { id: "ai", en: "AI agent", zh: "AI 助理" },
-] as const;
-type Tool = (typeof tools)[number]["id"];
-
-function ToolsMenu({ zh, disabled, choose }: { zh: boolean; disabled: boolean; choose: (tool: Tool) => void }) {
-  const [open, setOpen] = useState(false);
-  const anchor = useRef<HTMLButtonElement>(null);
-  const shown = open && !disabled;
-  return <nav className="waba-tools" aria-label={zh ? "官方 API 工具" : "Official API tools"} onBlur={e => {
-    if (!(e.relatedTarget instanceof Node) || !e.currentTarget.contains(e.relatedTarget)) setOpen(false);
-  }} onKeyDown={e => {
-    if (e.key === "Escape" && shown) {
-      e.stopPropagation();
-      setOpen(false);
-      anchor.current?.focus();
-    }
-  }}>
-    <button id="waba-tools-trigger" className="btn waba-tools-trigger" type="button" ref={anchor} aria-expanded={shown} aria-controls="waba-tools-list" disabled={disabled} onClick={() => setOpen(value => !value)}>
-      {zh ? "工具" : "Tools"}
-      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m4.5 6 3.5 3.5L11.5 6" /></svg>
-    </button>
-    <ul id="waba-tools-list" className="waba-tools-list" hidden={!shown}>{tools.map(item => <li key={item.id}>
-      <Button variant="ghost" onClick={() => choose(item.id)}>{zh ? item.zh : item.en}</Button>
-    </li>)}</ul>
-  </nav>;
-}
 export default function WabaScreen() {
   const snapshot = useScope();
-  // Keep a chosen recipient while moving between the official tools and the Inbox.
+  // Keep a chosen recipient while moving between Templates and Inbox.
   const [recipient, setRecipient] = useState<Recipient | null>(null);
-  const [saved, setSaved] = useState<SavedPreferences | null | undefined>();
+  const [saved, setSaved] = useState<SavedPreferences | null | undefined>(() => {
+    const initial = getScope();
+    if (!initial) return undefined;
+    const obs = findReadObservation(initial.readObservations, "records.show", { record_id: "waba_settings" });
+    return obs === undefined ? undefined : parsePreferencesReceipt(obs, initial.scope.installId) ?? undefined;
+  });
   const [readError, setReadError] = useState(false);
   const [saveError, setSaveError] = useState<"owner" | "uncertain" | null>(null);
   const [saving, setSaving] = useState(false);
@@ -83,9 +60,21 @@ export default function WabaScreen() {
     if (!installScope) return;
     let active = true;
     quietSyncSeq.current += 1;
-    setSaved(undefined);
+    const latest = getScope();
+    const obs = readVersion === 0 && latest
+      ? findReadObservation(latest.readObservations, "records.show", { record_id: "waba_settings" })
+      : undefined;
+    const hydrated = obs === undefined ? null : parsePreferencesReceipt(obs, installScope.installId);
+    if (hydrated && !savedRef.current) setSaved(hydrated);
+    else if (readVersion > 0) setSaved(undefined);
     setReadError(false);
-    void readPreferences(installScope).then(value => { if (active) { setSaved(value); setPick(null); } }, () => { if (active) setReadError(true); });
+    void readPreferences(installScope).then(value => {
+      if (!active) return;
+      setSaved(prev => sameSavedPreferences(prev, value) ? prev : value);
+      setPick(null);
+    }, () => {
+      if (active && savedRef.current === undefined) setReadError(true);
+    });
     return () => { active = false; quietSyncSeq.current += 1; };
   }, [installScope, readVersion]);
   type SavedPref = Awaited<ReturnType<typeof readPreferences>>;
@@ -134,25 +123,21 @@ export default function WabaScreen() {
   }, [section, syncPreferencesQuiet]);
   // No host push within the window: say the host is unreachable instead of waiting forever.
   useEffect(() => { const t = setTimeout(markUnreachable, 15000); return () => clearTimeout(t); }, []);
-  const routeFocus = useRef<"inbox" | "connection" | null>(null);
+  const routeFocus = useRef<Section | null>(null);
   const [returnError, setReturnError] = useState(false);
-  const [tool, setTool] = useState<Tool | null>(null);
-  const [toolError, setToolError] = useState(false);
+  const [navError, setNavError] = useState(false);
   const [localInboxId, setLocalInboxId] = useState<string | null>(null);
-  const toolFocus = useRef(false);
   useLayoutEffect(() => {
     if (routeFocus.current !== section) return;
     routeFocus.current = null;
-    document.getElementById(section === "inbox" ? "waba-inbox-title" : "waba-provider-title")?.focus();
+    const id = section === "inbox" ? "waba-inbox-title"
+      : section === "templates" ? "waba-templates-title"
+      : section === "broadcasts" ? "waba-broadcasts-title"
+      : "waba-provider-title";
+    document.getElementById(id)?.focus();
   }, [section]);
-  useLayoutEffect(() => {
-    if (!toolFocus.current || section !== "inbox") return;
-    toolFocus.current = false;
-    document.getElementById(tool ? `waba-${tool}-title` : "waba-tools-trigger")?.focus({ preventScroll: true });
-  }, [section, tool]);
   useEffect(() => {
     if (section !== "inbox" || effectiveProvider !== "official") {
-      setTool(null);
       setLocalInboxId(null);
     }
     if (effectiveProvider !== "official") setRecipient(null);
@@ -160,30 +145,18 @@ export default function WabaScreen() {
   if (!snapshot || !installScope) return scopeError() ? <ErrorNotice>{scopeError()}</ErrorNotice> : <Loading>Waiting for the verified WhatsApp mount…</Loading>;
   const { route, actions } = snapshot;
   const zh = snapshot.presentationLocale === "zh-TW";
-  async function go(section: "inbox" | "connection") {
-    routeFocus.current = section;
-    try { await patchRoute({ section, view: "list", record_id: null }); }
+  async function go(nextSection: Section, recordId: string | null = null) {
+    routeFocus.current = nextSection;
+    setNavError(false);
+    try { await patchRoute({ section: nextSection, view: "list", record_id: recordId }); }
     catch (e) { routeFocus.current = null; throw e; }
   }
-  function openTool(next: Tool, to?: Recipient) {
-    if (effectiveProvider !== "official" || replyDirty) return;
-    if (to) setRecipient(to);
-    setToolError(false);
-    toolFocus.current = true;
-    setTool(next);
-  }
-  async function closeTool(conversation?: string) {
-    setToolError(false);
-    if (conversation !== undefined) {
-      const id = routable(conversation) ? conversation : null;
-      if (id !== route.record_id) {
-        try { await patchRoute({ section: "inbox", view: "list", record_id: id }); }
-        catch { setToolError(true); return; }
-      }
-      setLocalInboxId(id === null ? conversation : null);
-    } else setLocalInboxId(null);
-    toolFocus.current = true;
-    setTool(null);
+  async function openConversationFromTemplates(conversation: string) {
+    setNavError(false);
+    const id = routable(conversation) ? conversation : null;
+    try { await go("inbox", id); }
+    catch { setNavError(true); return; }
+    setLocalInboxId(id === null ? conversation : null);
   }
   // Display affordances only, derived from the host-granted actions (members
   // get the reads); the host independently refuses every write it did not grant.
@@ -245,16 +218,17 @@ export default function WabaScreen() {
         {saveNotice}
         {returnError && <ErrorNotice bare>{zh ? "無法開啟收件匣，請從側欄選取收件匣。" : "Couldn’t open the Inbox. Choose Inbox in the sidebar."}</ErrorNotice>}
       </div>
+      {provider && <AiAgent mode={mode} editable={canEdit && !replyDirty && !saveError} busy={saving} onMode={reply_mode => { void apply({ provider, reply_mode }); }} />}
       {linked && <Notice>{zh ? "只供測試帳戶使用。服務異常中止時，可能會遺失傳入訊息。" : "Test accounts only. Incoming messages can be lost after a crash."}</Notice>}
       {scope && <Connection key={provider} scope={scope} canConnect={viewer.canConnect} />}
     </div> : !scope ? <EmptyState name="connection" title={zh ? "選擇 WhatsApp 連線" : "Choose a WhatsApp connection"}>{zh ? "請由工作區擁有人在設定中選取連線。" : "A workspace owner needs to choose a connection in Settings."} <Button size="sm" onClick={() => { setReturnError(false); void go("connection").catch(() => setReturnError(true)); }}>{zh ? "開啟設定" : "Open Settings"}</Button>{returnError && <p>{zh ? "請在側欄選取設定。" : "Choose Settings in the sidebar."}</p>}</EmptyState>
-      : effectiveProvider === "official" && tool ? <div className="waba-tool-page">
-        <Button size="sm" variant="ghost" onClick={() => { void closeTool(); }}>{zh ? "返回收件匣" : "Back to Inbox"}</Button>
-        {toolError && <ErrorNotice bare>{zh ? "無法開啟對話。" : "Couldn’t open the conversation."}</ErrorNotice>}
-        {tool === "templates" ? <Templates scope={scope} canSend={viewer.canTemplate} recipient={recipient} onRecipient={setRecipient} openConversation={id => { void closeTool(id); }} />
-          : tool === "broadcasts" ? <Broadcasts scope={scope} rights={rights} />
-          : <>{saveNotice}<AiAgent mode={mode} editable={canEdit && !replyDirty && !saveError} busy={saving} onMode={reply_mode => { void apply({ provider: "official", reply_mode }); }} /></>}
-      </div>
-      : <Inbox key={effectiveProvider} scope={scope} canReply={viewer.canReply} canTemplate={viewer.canTemplate} assist={assist} handoff={handoff} routeId={linked ? null : route.record_id} initialId={localInboxId} routeParamId={routeParamId} initialFilter={routeParamFilter} hasRouteParams={hasRouteParams} onRecipient={to => openTool("templates", to)} replyDirty={replyDirty} onDirtyChange={setReplyDirty} openSettings={() => go("connection")} tools={effectiveProvider === "official" ? <ToolsMenu zh={zh} disabled={replyDirty} choose={openTool} /> : null} />}
+      : route.section === "templates" ? (effectiveProvider === "official" ? <div className="waba-tool-page">
+          {navError && <ErrorNotice bare>{zh ? "無法開啟對話。" : "Couldn’t open the conversation."}</ErrorNotice>}
+          <Templates scope={scope} canSend={viewer.canTemplate} recipient={recipient} onRecipient={setRecipient} openConversation={id => { void openConversationFromTemplates(id); }} />
+        </div> : <EmptyState name="templates" title={zh ? "訊息範本僅適用於官方 API" : "Templates require Official API"}>{zh ? "已連結裝置不支援 WhatsApp 訊息範本。請在設定切換至官方 API (FavCRM)。" : "WhatsApp templates are available only with Official API (FavCRM)."} <Button size="sm" onClick={() => { setReturnError(false); void go("connection").catch(() => setReturnError(true)); }}>{zh ? "開啟設定" : "Open Settings"}</Button></EmptyState>)
+      : route.section === "broadcasts" ? (effectiveProvider === "official" ? <div className="waba-tool-page">
+          <Broadcasts scope={scope} rights={rights} />
+        </div> : <EmptyState name="broadcasts" title={zh ? "群發訊息僅適用於官方 API" : "Broadcasts require Official API"}>{zh ? "已連結裝置不支援群發訊息。請在設定切換至官方 API (FavCRM)。" : "WhatsApp broadcasts are available only with Official API (FavCRM)."} <Button size="sm" onClick={() => { setReturnError(false); void go("connection").catch(() => setReturnError(true)); }}>{zh ? "開啟設定" : "Open Settings"}</Button></EmptyState>)
+      : <Inbox key={effectiveProvider} scope={scope} canReply={viewer.canReply} canTemplate={viewer.canTemplate} assist={assist} handoff={handoff} routeId={linked ? null : route.record_id} initialId={localInboxId} routeParamId={routeParamId} initialFilter={routeParamFilter} hasRouteParams={hasRouteParams} onRecipient={to => { setRecipient(to); void go("templates"); }} replyDirty={replyDirty} onDirtyChange={setReplyDirty} openSettings={() => go("connection")} />}
   </main>;
 }

@@ -832,10 +832,19 @@ class SkillsPackagingTests(unittest.TestCase):
         self.assertIn("border:0", compose_m.group(1).replace(" ", ""))
 
     def test_waba_responsive_inbox_layout_and_chat_first_skill(self):
+        decl = json.loads((REPO / "app" / "screens" / "waba" / "screens.json").read_text(encoding="utf-8"))
+        sections = [s["id"] for s in decl["navigation"]["sections"]]
+        self.assertEqual(sections, ["inbox", "templates", "broadcasts", "connection"])
         css = (REPO / "app" / "screens" / "waba" / "waba.css").read_text(encoding="utf-8")
         self.assertNotIn("data-inline-canvas", css)
         self.assertIn("48rem", css)
         self.assertIn("19rem", css)
+        self.assertIn(".waba-skel-row", css)
+        self.assertIn(".waba-toolbar", css)
+        self.assertIn(".waba-search-trigger", css)
+        client_js = (REPO / "app" / "screens" / "waba" / "client.js").read_text(encoding="utf-8")
+        self.assertNotIn("Indexing older conversations", client_js)
+        self.assertNotIn("Indexing older messages", client_js)
         skill = (REPO / "app" / "skills" / "whatsapp-ops" / "SKILL.md").read_text(encoding="utf-8")
         self.assertIn("whatsapp.conversations.list", skill)
         self.assertIn('view: "inbox"', skill)
