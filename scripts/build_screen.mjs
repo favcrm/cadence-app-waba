@@ -80,7 +80,7 @@ const views=[
     },
   },
 ];
-const decl={contract:'app-screens/v2',app:'waba',entry:'client.js',startup:['runtime.js','client.js'],assets,provenance:{source_digest:`sha256:${sourceDigest()}`,sdk_digest:`sha256:${env.pin.archive.sha256}`,toolchain_digest:`sha256:${hash(JSON.stringify(env.pin.toolchain))}`},host_contract:'screen-records.v1',may:['records.call','records.slot'],tools:{},operations,navigation:{section_query:'waba',default_section:'inbox',sections:[{id:'inbox',label:'Inbox'},{id:'connection',label:'Settings'}]},views};
+const decl={contract:'app-screens/v2',app:'waba',entry:'client.js',startup:['runtime.js','client.js'],assets,provenance:{source_digest:`sha256:${sourceDigest()}`,sdk_digest:`sha256:${env.pin.archive.sha256}`,toolchain_digest:`sha256:${hash(JSON.stringify(env.pin.toolchain))}`},host_contract:'screen-records.v1',may:['records.call','records.slot'],tools:{},operations,navigation:{section_query:'waba',default_section:'inbox',sections:[{id:'inbox',label:'Inbox'},{id:'templates',label:'Templates'},{id:'broadcasts',label:'Broadcasts'},{id:'connection',label:'Settings'}]},views};
 const declaration=JSON.stringify(decl,null,2)+'\n';
 if(Buffer.byteLength(declaration)>16384)throw new Error('Screen declaration exceeds 16384 bytes');
 writeFileSync(join(out,'screens.json'),declaration);

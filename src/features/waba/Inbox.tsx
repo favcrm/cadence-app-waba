@@ -1,8 +1,8 @@
 import { ApiError,Button,EmptyState,ErrorNotice,Field,Loading,Notice } from "@cadence/screen-ui";
-import { Fragment,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,useSyncExternalStore,type ReactNode,type RefObject } from "react";
+import { Fragment,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,useSyncExternalStore,type RefObject } from "react";
 import { channel, type WhatsAppOutboundEcho } from "../../bridge/channel";
 import { patchRoute } from "../../bridge/route";
-import { routable,useOnPush,useScope,type DisplayScope } from "../../bridge/scope";
+import { findReadObservation,getScope,routable,useOnPush,useScope,type DisplayScope } from "../../bridge/scope";
 import { serviceCall,serviceSlot } from "../../bridge/services";
 import ContactDrawer,{ threadStateLabel } from "./ContactDrawer";
 import { dueLabel,effectiveThreadState,listThreadWork,saveThreadWork,validWorkRef,type ThreadState,type ThreadWork } from "./inboxWork";
@@ -175,20 +175,66 @@ function calendarDay(now: Date) {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 }
 
-export default function Inbox({ scope, canReply, canTemplate, assist, handoff, routeId: routed, initialId, routeParamId, initialFilter, hasRouteParams = false, onRecipient, replyDirty, onDirtyChange, openSettings, tools }: { scope: DisplayScope; canReply: boolean; canTemplate: boolean; assist: Assist; handoff: Handoff; routeId: string | null; initialId: string | null; routeParamId: string | null; initialFilter: Queue | null; hasRouteParams?: boolean; onRecipient: (r: Recipient) => void; replyDirty: boolean; onDirtyChange: (dirty: boolean) => void; openSettings: () => Promise<unknown>; tools: ReactNode }) {
+function readCachedConversations(linked: boolean): (ReturnType<typeof parseConversations>) | null {
+  const obs = findReadObservation(
+    getScope()?.readObservations,
+    "whatsapp.conversations.list",
+    linked ? { limit: PAGE, provider: "linked" } : { limit: PAGE },
+  );
+  if (obs === undefined) return null;
+  try { return parseConversations(obs); }
+  catch { return null; }
+}
+
+function readCachedMessages(id: string, linked: boolean): (ReturnType<typeof parseMessages>) | null {
+  const obs = findReadObservation(
+    getScope()?.readObservations,
+    "whatsapp.messages",
+    linked ? { conversation_id: id, limit: 50, provider: "linked" } : { conversation_id: id, limit: 50 },
+  );
+  if (obs === undefined) return null;
+  try { return parseMessages(obs); }
+  catch { return null; }
+}
+
+const LIST_SKELETON_WIDTHS: readonly [string, string][] = [
+  ["54%", "78%"], ["68%", "64%"], ["48%", "84%"], ["62%", "70%"],
+  ["52%", "74%"], ["72%", "58%"], ["45%", "68%"], ["58%", "62%"],
+];
+
+function ListSkeleton({ zh }: { zh: boolean }) {
+  return <div className="waba-list-skel" role="status" aria-busy="true">
+    <span className="waba-sr">{zh ? "正在載入對話…" : "Loading conversations…"}</span>
+    {LIST_SKELETON_WIDTHS.map(([titleWidth, previewWidth], i) => <div key={i} className="waba-skel-row" style={{ opacity: Number((1 - i * 0.08).toFixed(2)) }} aria-hidden="true">
+      <span className="waba-skel-avatar" />
+      <span className="waba-skel-top">
+        <span className="waba-skel-bar" style={{ width: titleWidth }} />
+        <span className="waba-skel-time" />
+      </span>
+      <span className="waba-skel-bar waba-skel-bar-sub" style={{ width: previewWidth }} />
+    </div>)}
+  </div>;
+}
+
+export default function Inbox({ scope, canReply, canTemplate, assist, handoff, routeId: routed, initialId, routeParamId, initialFilter, hasRouteParams = false, onRecipient, replyDirty, onDirtyChange, openSettings }: { scope: DisplayScope; canReply: boolean; canTemplate: boolean; assist: Assist; handoff: Handoff; routeId: string | null; initialId: string | null; routeParamId: string | null; initialFilter: Queue | null; hasRouteParams?: boolean; onRecipient: (r: Recipient) => void; replyDirty: boolean; onDirtyChange: (dirty: boolean) => void; openSettings: () => Promise<unknown> }) {
   const zh = useScope()?.presentationLocale === "zh-TW", locale = zh ? "zh" : "en";
   const linked = scope.provider === "linked";
   const provider: "linked" | "official" = linked ? "linked" : "official";
+  const initialCached = useMemo(() => readCachedConversations(linked), [linked]);
+  const hydratedRef = useRef(false);
   const [settingsError, setSettingsError] = useState(false);
-  const [rows, setRows] = useState<ConversationRow[]>([]);
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [list, setList] = useState<"loading" | "indexing" | "ok" | "more" | "failed">("loading");
+  const [rows, setRows] = useState<ConversationRow[]>(() => initialCached?.rows ?? []);
+  const [cursor, setCursor] = useState<string | null>(() => initialCached?.cursor ?? null);
+  const [list, setList] = useState<"loading" | "indexing" | "ok" | "more" | "failed">(() => initialCached ? "ok" : "loading");
   const listRequest = useRef(0);
   const foregroundList = useRef(false);
   const [filter, setFilter] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const focusSearchOnOpen = useRef(false);
   const [queue, setQueue] = useState<Queue>(() => initialFilter ?? "all");
-  const [inboxScope, setInboxScope] = useState<string | null>(null);
-  const liveInbox = useRef<string | null>(null);
+  const [inboxScope, setInboxScope] = useState<string | null>(() => (linked ? initialCached?.inboxScope ?? null : null));
+  const liveInbox = useRef<string | null>(linked ? initialCached?.inboxScope ?? null : null);
   const [work, setWork] = useState(emptyWorkIndex);
   const [workError, setWorkError] = useState(false);
   const remember = useCallback((record: ThreadWork) => {
@@ -317,7 +363,12 @@ export default function Inbox({ scope, canReply, canTemplate, assist, handoff, r
     }
     finally { if (!quiet && request === listRequest.current) foregroundList.current = false; }
   }, [scope, linked]);
-  useEffect(() => { void page(null); return () => { listRequest.current++; foregroundList.current = false; }; }, [page]);
+  useEffect(() => {
+    const startQuiet = !hydratedRef.current && initialCached !== null;
+    hydratedRef.current = true;
+    void page(null, startQuiet);
+    return () => { listRequest.current++; foregroundList.current = false; };
+  }, [page, initialCached]);
   useOnPush(() => page(null, true));
   useLivePoll({
     enabled: list === "ok",
@@ -516,6 +567,26 @@ export default function Inbox({ scope, canReply, canTemplate, assist, handoff, r
     if (value === "done") return queueStats.done > 0 ? String(queueStats.done) : undefined;
     return undefined;
   };
+  const searchExpanded = searchOpen || filter.trim().length > 0;
+  useEffect(() => {
+    if (searchExpanded && focusSearchOnOpen.current) {
+      focusSearchOnOpen.current = false;
+      searchInputRef.current?.focus();
+    }
+  }, [searchExpanded]);
+  useEffect(() => {
+    const onGlobalKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target && (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || target.isContentEditable)) return;
+      event.preventDefault();
+      focusSearchOnOpen.current = true;
+      setQueueFilterOpen(false);
+      setSearchOpen(true);
+    };
+    window.addEventListener("keydown", onGlobalKeyDown);
+    return () => window.removeEventListener("keydown", onGlobalKeyDown);
+  }, []);
   const activeQueueLabel = queueLabel(queue);
   const crmFilterActive = queue !== "all" && queue !== "unread";
   const visibleCount = queue === "due" ? extras.length : shown.length + extras.length;
@@ -528,39 +599,58 @@ export default function Inbox({ scope, canReply, canTemplate, assist, handoff, r
         <div className="waba-head">
           <h1 id="waba-inbox-title" tabIndex={-1}>{zh ? "收件匣" : "Inbox"}</h1>
           {linked && canReply && <Button size="sm" variant="primary" disabled={replyDirty || opening} onClick={e => { openRow.current = e.currentTarget; focusThread.current = true; setLocal(null); setResolved(null); setNewMessage(true); }}>{zh ? "新增訊息" : "New message"}</Button>}
-          {tools}
         </div>
-        <input className="field waba-search" type="search" aria-label={zh ? "搜尋對話" : "Search conversations"} placeholder={zh ? "搜尋對話…" : "Search conversations…"} value={filter} onChange={e => setFilter(e.target.value)} />
-        {(canFilterUnread || inboxScope) && <div className="waba-list-filters" role="group" aria-label={zh ? "篩選對話" : "Filter conversations"}>
-          <div className="waba-seg-group">
-            <button type="button" className="waba-seg-btn" aria-pressed={queue === "all"} onClick={() => { setQueue("all"); setQueueFilterOpen(false); }}>{zh ? "全部" : "All"}</button>
-            {canFilterUnread && <button type="button" className="waba-seg-btn" aria-pressed={queue === "unread"} onClick={() => { setQueue(queue === "unread" ? "all" : "unread"); setQueueFilterOpen(false); }}>
-              <span>{zh ? "未讀" : "Unread"}</span>
-              {unreadCount > 0 && <span className="waba-seg-count">{unreadCount > 99 ? "99+" : unreadCount}</span>}
-            </button>}
-          </div>
-          {inboxScope && <div ref={queueFilterWrap} className="waba-filter-pop-wrap">
-            <button type="button" className="waba-filter-btn" data-active={crmFilterActive ? "yes" : undefined} aria-haspopup="menu" aria-expanded={queueFilterOpen} aria-label={zh ? "進階篩選" : "Filter by status"} onClick={() => setQueueFilterOpen(v => !v)}>
-              <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M2.5 4h11M4.5 8h7M6.5 12h3" /></svg>
-              <span>{crmFilterActive ? activeQueueLabel : (zh ? "篩選" : "Filter")}</span>
-              {crmFilterActive && queueCount(queue) && <span className="waba-seg-count">{queueCount(queue)}</span>}
+        <div className="waba-toolbar" data-searching={searchExpanded ? "yes" : "no"}>
+          {searchExpanded ? <div className="waba-search-bar">
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5" /><path d="m10.5 10.5 3 3" /></svg>
+            <input ref={searchInputRef} className="waba-search-input" type="search" aria-label={zh ? "搜尋對話" : "Search conversations"} placeholder={zh ? "搜尋對話…" : "Search conversations…"} value={filter} onChange={e => setFilter(e.target.value)} onKeyDown={e => {
+              if (e.key === "Escape") {
+                e.preventDefault();
+                setFilter("");
+                setSearchOpen(false);
+              }
+            }} onBlur={() => {
+              if (!filter.trim()) setSearchOpen(false);
+            }} />
+            <button type="button" className="waba-search-close" aria-label={zh ? "關閉搜尋" : "Close search"} onMouseDown={e => e.preventDefault()} onClick={() => { setFilter(""); setSearchOpen(false); }}>
+              <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8" /></svg>
             </button>
-            {queueFilterOpen && <div className="waba-work-menu" role="menu" aria-label={zh ? "跟進及狀態" : "Follow-up & status"}>
-              {crmQueues.map(option => {
-                const badge = queueCount(option);
-                return <button key={option} type="button" role="menuitemradio" aria-checked={queue === option} className="waba-work-menu-item" onClick={() => { setQueue(queue === option ? "all" : option); setQueueFilterOpen(false); }}>
-                  <span>{queueLabel(option)}</span>
-                  {badge && <span className="waba-work-menu-badge">{badge}</span>}
-                  {queue === option && <span className="waba-work-menu-check" aria-hidden="true">✓</span>}
-                </button>;
-              })}
-              {crmFilterActive && <>
-                <div className="waba-work-menu-sep" role="separator" />
-                <button type="button" role="menuitem" className="waba-work-menu-item" onClick={() => { setQueue("all"); setQueueFilterOpen(false); }}>{zh ? "顯示全部對話" : "Show all chats"}</button>
-              </>}
-            </div>}
-          </div>}
-        </div>}
+          </div> : <>
+            {(canFilterUnread || inboxScope) ? <div className="waba-list-filters" role="group" aria-label={zh ? "篩選對話" : "Filter conversations"}>
+              <div className="waba-seg-group">
+                <button type="button" className="waba-seg-btn" aria-pressed={queue === "all"} onClick={() => { setQueue("all"); setQueueFilterOpen(false); }}>{zh ? "全部" : "All"}</button>
+                {canFilterUnread && <button type="button" className="waba-seg-btn" aria-pressed={queue === "unread"} onClick={() => { setQueue(queue === "unread" ? "all" : "unread"); setQueueFilterOpen(false); }}>
+                  <span>{zh ? "未讀" : "Unread"}</span>
+                  {unreadCount > 0 && <span className="waba-seg-count">{unreadCount > 99 ? "99+" : unreadCount}</span>}
+                </button>}
+              </div>
+              {inboxScope && <div ref={queueFilterWrap} className="waba-filter-pop-wrap">
+                <button type="button" className="waba-filter-btn" data-active={crmFilterActive ? "yes" : undefined} aria-haspopup="menu" aria-expanded={queueFilterOpen} aria-label={zh ? "進階篩選" : "Filter by status"} onClick={() => setQueueFilterOpen(v => !v)}>
+                  <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M2.5 4h11M4.5 8h7M6.5 12h3" /></svg>
+                  <span>{crmFilterActive ? activeQueueLabel : (zh ? "篩選" : "Filter")}</span>
+                  {crmFilterActive && queueCount(queue) && <span className="waba-seg-count">{queueCount(queue)}</span>}
+                </button>
+                {queueFilterOpen && <div className="waba-work-menu" role="menu" aria-label={zh ? "跟進及狀態" : "Follow-up & status"}>
+                  {crmQueues.map(option => {
+                    const badge = queueCount(option);
+                    return <button key={option} type="button" role="menuitemradio" aria-checked={queue === option} className="waba-work-menu-item" onClick={() => { setQueue(queue === option ? "all" : option); setQueueFilterOpen(false); }}>
+                      <span>{queueLabel(option)}</span>
+                      {badge && <span className="waba-work-menu-badge">{badge}</span>}
+                      {queue === option && <span className="waba-work-menu-check" aria-hidden="true">✓</span>}
+                    </button>;
+                  })}
+                  {crmFilterActive && <>
+                    <div className="waba-work-menu-sep" role="separator" />
+                    <button type="button" role="menuitem" className="waba-work-menu-item" onClick={() => { setQueue("all"); setQueueFilterOpen(false); }}>{zh ? "顯示全部對話" : "Show all chats"}</button>
+                  </>}
+                </div>}
+              </div>}
+            </div> : <span />}
+            <button type="button" className="waba-search-trigger" aria-label={zh ? "搜尋對話" : "Search conversations"} title={zh ? "搜尋對話 (/)" : "Search conversations (/)"} onClick={() => { focusSearchOnOpen.current = true; setQueueFilterOpen(false); setSearchOpen(true); }}>
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5" /><path d="m10.5 10.5 3 3" /></svg>
+            </button>
+          </>}
+        </div>
       </header>
       <div className="waba-list-scroll">
       {crmFilterActive && list === "ok" && <div className="waba-active-filter">
@@ -571,8 +661,7 @@ export default function Inbox({ scope, canReply, canTemplate, assist, handoff, r
       {opening && <Loading>{zh ? "正在開啟對話…" : "Opening conversation…"}</Loading>}
       {openError && <ErrorNotice bare>{zh ? "無法開啟對話。請檢查已連結帳戶。" : "Couldn’t open that conversation. Check the linked account."}</ErrorNotice>}
       {browse.page?.state === "failed" && <ErrorNotice bare onRetry={() => { void browse.load(browse.page?.cursor); }}>{zh ? "無法讀取搜尋結果。" : "Couldn’t read those results."}</ErrorNotice>}
-      {list === "indexing" && rows.length > 0 && <p className="waba-muted" role="status">{zh ? "正在整理較早的對話…" : "Indexing older conversations…"}</p>}
-      {(list === "loading" || list === "indexing") && !rows.length ? <Loading>{list === "indexing" ? (zh ? "正在整理較早的對話…" : "Indexing older conversations…") : (zh ? "正在載入對話…" : "Loading conversations…")}</Loading>
+      {(list === "loading" || list === "indexing") && !rows.length ? <ListSkeleton zh={zh} />
         : failed ? <>
           <ErrorNotice onRetry={() => { void page(null); }}>{zh ? "無法載入對話。" : "Couldn’t load conversations."}</ErrorNotice>
           <Button size="sm" variant="ghost" disabled={replyDirty} onClick={() => { setSettingsError(false); void openSettings().catch(() => setSettingsError(true)); }}>{zh ? "開啟設定" : "Open Settings"}</Button>
@@ -667,16 +756,9 @@ function NewLinkedReply({ scope, dirty, onDirtyChange, onBack, onChanged }: { sc
   </article>;
 }
 
-function ThreadSkeleton({ indexing, zh }: { indexing: boolean; zh: boolean }) {
-  const label = indexing
-    ? (zh ? "正在整理較早的訊息…" : "Indexing older messages…")
-    : (zh ? "正在載入訊息…" : "Loading messages…");
+function ThreadSkeleton({ zh }: { zh: boolean }) {
   return <div className="waba-skeleton" role="status">
-    <span className="waba-sr">{label}</span>
-    {indexing && <div className="waba-skeleton-indexing" aria-hidden="true">
-      <span className="waba-inline-spin" />
-      <span>{label}</span>
-    </div>}
+    <span className="waba-sr">{zh ? "正在載入訊息…" : "Loading messages…"}</span>
     <div className="waba-skeleton-date" aria-hidden="true" />
     <div className="waba-skeleton-bubble" data-direction="inbound" data-size="lg" aria-hidden="true">
       <span className="waba-skeleton-line" />
@@ -711,8 +793,11 @@ function Thread({ scope, id, initial, preview, initialUnread, inboxScope, work, 
 }) {
   const zh = useScope()?.presentationLocale === "zh-TW";
   const unavailablePreview = zh ? "無法顯示預覽" : "Preview unavailable";
+  const linked = scope.provider === "linked";
+  const initialCachedMessages = useMemo(() => readCachedMessages(id, linked), [id, linked]);
+  const threadHydratedRef = useRef(false);
   const [conversation, setConversation] = useState<Load<Conversation>>(() => initial?.conversationId === id ? { state: "ok", value: initial } : { state: "loading" });
-  const [messages, setMessages] = useState<Load<{ rows: Message[]; cursor: string | null; previousAnchor?: { row: HTMLElement; top: number } }>>({ state: "loading" });
+  const [messages, setMessages] = useState<Load<{ rows: Message[]; cursor: string | null; previousAnchor?: { row: HTMLElement; top: number } }>>(() => initialCachedMessages ? { state: "ok", value: { rows: initialCachedMessages.rows, cursor: initialCachedMessages.cursor } } : { state: "loading" });
   const [unreadDividerCount, setUnreadDividerCount] = useState(() => (initialUnread > 0 ? initialUnread : 0));
   const [newWhileScrolledUp, setNewWhileScrolledUp] = useState(0);
   const seenMessageIds = useRef<Set<string> | null>(null);
@@ -975,11 +1060,13 @@ function Thread({ scope, id, initial, preview, initialUnread, inboxScope, work, 
     poll: readDraft,
     intervalMs: LIVE_POLL_MS,
   });
-  const reload = useCallback(() => { void show(); void read(); void readDraft(); }, [show, read, readDraft]);
+  const reload = useCallback((quiet = false) => { void show(quiet); void read(null, quiet); void readDraft(); }, [show, read, readDraft]);
   useEffect(() => {
-    if (initial?.conversationId === id) { void read(); void readDraft(); } else reload();
+    const startQuiet = !threadHydratedRef.current && initialCachedMessages !== null;
+    threadHydratedRef.current = true;
+    if (initial?.conversationId === id) { void read(null, startQuiet); void readDraft(); } else reload(startQuiet);
     return () => { messageRequest.current++; foregroundMessages.current = false; };
-  }, [reload, read, readDraft, initial, id]);
+  }, [reload, read, readDraft, initial, id, initialCachedMessages]);
   async function discard() {
     setAssistNote(null);
     try { await serviceCall(scope, "whatsapp.draft.discard", { conversation_id: id }); setDraft(null); }
@@ -1195,7 +1282,6 @@ function Thread({ scope, id, initial, preview, initialUnread, inboxScope, work, 
       window.removeEventListener("resize", measure);
     };
   }, [composeId, details, lightboxId]);
-  const linked = scope.provider === "linked";
   const headerRow: ConversationRow | null = c ?? (preview?.conversationId === id ? preview : null);
   const phone = headerRow ? contactPhone(headerRow, linked) : null;
   const workLink = inboxScope && headerRow?.work && validWorkRef(headerRow.work.ref, inboxScope) ? headerRow.work : null;
@@ -1451,7 +1537,7 @@ function Thread({ scope, id, initial, preview, initialUnread, inboxScope, work, 
           }}>
             <div className="waba-timeline-inner">
               {conversation.state === "failed" && <ErrorNotice onRetry={() => { void show(); }}>{conversation.text}</ErrorNotice>}
-              {messages.state === "loading" ? <ThreadSkeleton indexing={indexing} zh={zh} />
+              {messages.state === "loading" ? <ThreadSkeleton zh={zh} />
                 : messages.state === "failed" ? <ErrorNotice onRetry={() => { void read(); }}>{messages.text}</ErrorNotice>
                 : <>
                   {messages.value.cursor && <div className="waba-history-more"><Button size="sm" loading={loadingOlder || indexing} onClick={() => loadOlder(messages.value.cursor!)}>{zh ? "載入較早訊息" : "Load older messages"}</Button></div>}

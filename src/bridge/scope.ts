@@ -3,8 +3,9 @@ import { useEffect,useRef,useSyncExternalStore } from "react";
 import { exact } from "./channel";
 import { OPERATIONS,type Section } from "./services";
 export interface DisplayScope { installId: string; digest: string; provider?: "linked" }
+export interface ReadObservation { operation: string; args: Record<string, unknown>; data: unknown }
 export interface Route { section: Section; view: "list" | "new"; record_id: string | null; segment_id: string | null; params?: Record<string, string> }
-export interface ScopeSnapshot { scope: DisplayScope; digest: string; actions: string[]; route: Route; presentationLocale: "en" | "zh-TW" }
+export interface ScopeSnapshot { scope: DisplayScope; digest: string; actions: string[]; route: Route; presentationLocale: "en" | "zh-TW"; readObservations: ReadObservation[] }
 let snapshot: ScopeSnapshot | null = null;
 let error: string | null = null;
 const listeners = new Set<() => void>();
@@ -71,8 +72,37 @@ function parseRouteParams(v: unknown): Record<string, string> | undefined {
   }
   return Object.keys(out).length > 0 ? out : undefined;
 }
+function canonicalArgs(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalArgs).join(",")}]`;
+  if (obj(value)) {
+    return `{${Object.entries(value).filter(([, v]) => v !== undefined).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${JSON.stringify(k)}:${canonicalArgs(v)}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+function parseReadObservations(v: unknown): ReadObservation[] {
+  if (!Array.isArray(v)) return [];
+  const out: ReadObservation[] = [];
+  for (const item of v) {
+    if (!obj(item) || typeof item.operation !== "string" || !obj(item.args) || !("data" in item)) continue;
+    out.push({ operation: item.operation, args: item.args, data: item.data });
+  }
+  return out;
+}
+export function findReadObservation(
+  observations: readonly ReadObservation[] | undefined,
+  operation: string,
+  matchArgs: Record<string, unknown>,
+): unknown | undefined {
+  if (!observations?.length) return undefined;
+  const target = canonicalArgs(matchArgs);
+  for (let i = observations.length - 1; i >= 0; i--) {
+    const row = observations[i];
+    if (row.operation === operation && canonicalArgs(row.args) === target) return row.data;
+  }
+  return undefined;
+}
 export function parseRoute(v: unknown): Route {
-  if (!obj(v) || !exact(v, ["section", "view", "record_id", "segment_id", "params"]) || (v.section !== "connection" && v.section !== "inbox") || (v.view !== "list" && v.view !== "new") || (v.record_id !== null && !routeId(v.record_id)) || (v.segment_id !== null && !routeId(v.segment_id))) invalid();
+  if (!obj(v) || !exact(v, ["section", "view", "record_id", "segment_id", "params"]) || (v.section !== "connection" && v.section !== "inbox" && v.section !== "templates" && v.section !== "broadcasts") || (v.view !== "list" && v.view !== "new") || (v.record_id !== null && !routeId(v.record_id)) || (v.segment_id !== null && !routeId(v.segment_id))) invalid();
   const params = parseRouteParams(v.params);
   return {
     section: v.section as Section,
@@ -90,7 +120,7 @@ export function acceptPush(p: Record<string, unknown>): void {
   // Preserve DisplayScope object identity across pushes for the same mount
   // so [scope] mount effects do not re-run non-quietly on host pushes.
   const scope = snapshot ? snapshot.scope : { installId: p.install_id as string, digest: p.digest as string };
-  snapshot = { scope, digest: p.digest as string, actions: p.actions as string[], route: parseRoute(p.route), presentationLocale: p.presentation_locale === "zh-TW" ? "zh-TW" : "en" };
+  snapshot = { scope, digest: p.digest as string, actions: p.actions as string[], route: parseRoute(p.route), presentationLocale: p.presentation_locale === "zh-TW" ? "zh-TW" : "en", readObservations: parseReadObservations(p.read_observations) };
   pushes++; error = null; notify();
 }
 export function assertCurrentScope(scope: DisplayScope): void {

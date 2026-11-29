@@ -23,6 +23,11 @@ function receipt(value: unknown, installId: string): SavedPreferences {
   return { profile: { provider, reply_mode }, revision };
 }
 
+export function parsePreferencesReceipt(value: unknown, installId: string): SavedPreferences | null {
+  try { return receipt(value, installId); }
+  catch { return null; }
+}
+
 export async function readPreferences(scope: DisplayScope): Promise<SavedPreferences | null> {
   try { return receipt(await serviceCall(scope, "records.show", { record_id }), scope.installId); }
   catch (e) {

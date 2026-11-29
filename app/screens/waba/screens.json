@@ -16,18 +16,18 @@
     {
       "name": "client.js",
       "media_type": "text/javascript",
-      "size": 208895,
-      "sha256": "sha256:86436ca3c321bb8a58348fda0db739c3300f8648c3592104bb4091a770a967fd"
+      "size": 212069,
+      "sha256": "sha256:43b04560c2bca2c92a0b09dc5918f0a9e6ac8d51902ddc18ebad282cb8a239ce"
     },
     {
       "name": "waba.css",
       "media_type": "text/css",
-      "size": 66234,
-      "sha256": "sha256:7bd3316171349c6e34924cc789f8d25e4cbcb84e46c8925161c593eb82e18faf"
+      "size": 68860,
+      "sha256": "sha256:a4c29eb7b8a7874dcff9078fbecfea8031ae00f04f1abc24d0d409ddf18fdc13"
     }
   ],
   "provenance": {
-    "source_digest": "sha256:faa08df2e8f8815906117851a8e5daa225cabe5e571891ddb3d4a83a57c0f3c7",
+    "source_digest": "sha256:8feeea2e79cf186836f8d58cca905965a7714a43bd9deaae955c15f662a31fca",
     "sdk_digest": "sha256:fd65c974511e63b3996e9fa7e438fb4e39df5f508d11636116ef150fcc123e35",
     "toolchain_digest": "sha256:e21cfc8222db408abe6ba5a482520639d9cf4b96481c19aff4b4246af8a65e42"
   },
@@ -80,6 +80,14 @@
       {
         "id": "inbox",
         "label": "Inbox"
+      },
+      {
+        "id": "templates",
+        "label": "Templates"
+      },
+      {
+        "id": "broadcasts",
+        "label": "Broadcasts"
       },
       {
         "id": "connection",
