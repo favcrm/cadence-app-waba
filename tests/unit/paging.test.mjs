@@ -17,6 +17,9 @@ for (const kind of ['conversation', 'message']) {
   test(`${kind}: an exhausted live window stays open across an unchanged head poll`, () => {
     assert.deepEqual(refreshPage(page(['a', 'b', 'c'], null), 'next', page(['a', 'b'], 'next'), key), page(['a', 'b', 'c'], null));
   });
+  test(`${kind}: new activity shifts the head without discarding exhausted history`, () => {
+    assert.deepEqual(refreshPage(page(['a', 'b', 'c'], null), 'after-b', page(['new', 'a'], 'after-a'), key), page(['new', 'a', 'b', 'c'], null));
+  });
   test(`${kind}: authoritative terminal head clears obsolete tail`, () => {
     assert.deepEqual(refreshPage(page(['b', 'c'], 'older'), 'middle', page(['a', 'b'], null), key), page(['a', 'b'], null));
   });
