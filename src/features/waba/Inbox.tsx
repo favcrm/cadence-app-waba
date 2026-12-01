@@ -9,6 +9,13 @@ import { dueLabel,effectiveThreadState,listThreadWork,saveThreadWork,validWorkRe
 import { useWorkBrowse } from "./useWorkBrowse";
 import { useLivePoll } from "./useLivePoll";
 import { refreshPage } from "./paging";
+import {
+  WABA_CHAT_MODES,
+  modeMeta,
+  resolveEffectiveChatMode,
+  type WabaAiControlState,
+  type WabaChatMode,
+} from "./aiRules";
 import type { Recipient } from "./Templates";
 import { declinedReason,errorText,formatConversationPreviewText,formatMediaBytes,formatMediaDuration,isPdfMedia,mediaAspectRatio,mediaBadge,mediaExtTone,mediaKindLabel,mediaMetaSummary,parseConversation,parseConversations,parseDraft,parseMessages,parsePrepared,parseReplyStatus,sendState,when,windowOpen,type Conversation,type ConversationRow,type Draft,type LinkedMediaInfo,type Message,type ReplyState,type ReplyStatus } from "./door";
 
@@ -17,6 +24,16 @@ const PAGE = 25;
 export interface Assist { show: boolean; brief: boolean; open: boolean; discard: boolean }
 /** Takeover actions the host granted; the banner itself is shown to everyone. */
 export interface Handoff { set: boolean; release: boolean }
+export interface InboxAiControl {
+  state: WabaAiControlState | null;
+  busy: boolean;
+  canEditRules: boolean;
+  canPause: boolean;
+  fallbackCopilotMode: "copilot" | "human-only";
+  onSaveChatMode: (conversationId: string, mode: WabaChatMode) => Promise<unknown>;
+  onResetChatMode: (ruleId: string) => Promise<unknown>;
+  onPauseChat: (conversationId: string, action: "pause" | "resume", durationMinutes?: number) => Promise<unknown>;
+}
 const LIVE_POLL_MS = 5000;
 type Load<T> = { state: "loading" } | { state: "ok"; value: T } | { state: "failed"; text: string };
 
@@ -217,7 +234,7 @@ function ListSkeleton({ zh }: { zh: boolean }) {
   </div>;
 }
 
-export default function Inbox({ scope, canReply, canTemplate, assist, handoff, routeId: routed, initialId, routeParamId, initialFilter, hasRouteParams = false, onRecipient, replyDirty, onDirtyChange, openSettings }: { scope: DisplayScope; canReply: boolean; canTemplate: boolean; assist: Assist; handoff: Handoff; routeId: string | null; initialId: string | null; routeParamId: string | null; initialFilter: Queue | null; hasRouteParams?: boolean; onRecipient: (r: Recipient) => void; replyDirty: boolean; onDirtyChange: (dirty: boolean) => void; openSettings: () => Promise<unknown> }) {
+export default function Inbox({ scope, canReply, canTemplate, assist, handoff, routeId: routed, initialId, routeParamId, initialFilter, hasRouteParams = false, onRecipient, replyDirty, onDirtyChange, openSettings, aiControl }: { scope: DisplayScope; canReply: boolean; canTemplate: boolean; assist: Assist; handoff: Handoff; routeId: string | null; initialId: string | null; routeParamId: string | null; initialFilter: Queue | null; hasRouteParams?: boolean; onRecipient: (r: Recipient) => void; replyDirty: boolean; onDirtyChange: (dirty: boolean) => void; openSettings: () => Promise<unknown>; aiControl?: InboxAiControl }) {
   const zh = useScope()?.presentationLocale === "zh-TW", locale = zh ? "zh" : "en";
   const linked = scope.provider === "linked";
   const provider: "linked" | "official" = linked ? "linked" : "official";
@@ -759,7 +776,7 @@ export default function Inbox({ scope, canReply, canTemplate, assist, handoff, r
     </div>
     <div ref={thread} className="waba-thread">
       {newMessage ? <NewLinkedReply scope={scope} dirty={replyDirty} onDirtyChange={onDirtyChange} onBack={() => select(null)} onChanged={() => { void page(null, true); }} />
-        : selected ? <Thread key={selected} scope={scope} id={selected} initial={resolved} preview={selectedRow} initialUnread={openedUnread.id === selected ? openedUnread.count : 0} inboxScope={inboxScope} work={work} onWork={remember} onMarkUnread={markUnread} onAutoClearUnread={id => { if (!manuallyMarkedUnread.current.has(id)) clearUnread(id, false); }} onAtBottomChange={atBottom => { threadAtBottom.current = atBottom; }} canReply={canReply} canTemplate={canTemplate} assist={assist} handoff={handoff} focusedMode={isFocusedMode} onRecipient={onRecipient} onDirtyChange={onDirtyChange} onBack={() => select(null)} replyDirty={replyDirty} />
+        : selected ? <Thread key={selected} scope={scope} id={selected} initial={resolved} preview={selectedRow} initialUnread={openedUnread.id === selected ? openedUnread.count : 0} inboxScope={inboxScope} work={work} onWork={remember} onMarkUnread={markUnread} onAutoClearUnread={id => { if (!manuallyMarkedUnread.current.has(id)) clearUnread(id, false); }} onAtBottomChange={atBottom => { threadAtBottom.current = atBottom; }} canReply={canReply} canTemplate={canTemplate} assist={assist} handoff={handoff} aiControl={aiControl} focusedMode={isFocusedMode} onRecipient={onRecipient} onDirtyChange={onDirtyChange} onBack={() => select(null)} replyDirty={replyDirty} />
         : <div className="waba-thread-empty">
             <p><strong>{zh ? "選擇對話" : "Select a conversation"}</strong></p>
             <p className="waba-muted">{zh ? "打開對話以查看記錄及回覆。" : "Open a conversation to read and reply."}</p>
@@ -818,10 +835,10 @@ function ThreadSkeleton({ zh }: { zh: boolean }) {
   </div>;
 }
 
-function Thread({ scope, id, initial, preview, initialUnread, inboxScope, work, onWork, onMarkUnread, onAutoClearUnread, onAtBottomChange, canReply, canTemplate, assist, handoff, focusedMode = false, onRecipient, onDirtyChange, onBack, replyDirty }: {
+function Thread({ scope, id, initial, preview, initialUnread, inboxScope, work, onWork, onMarkUnread, onAutoClearUnread, onAtBottomChange, canReply, canTemplate, assist, handoff, aiControl, focusedMode = false, onRecipient, onDirtyChange, onBack, replyDirty }: {
   scope: DisplayScope; id: string; initial: Conversation | null; preview: ConversationRow | null; initialUnread: number; inboxScope: string | null; work: WorkIndex; onWork: (record: ThreadWork) => void;
   onMarkUnread: (conversationId: string) => void; onAutoClearUnread: (conversationId: string) => void; onAtBottomChange: (atBottom: boolean) => void;
-  canReply: boolean; canTemplate: boolean; assist: Assist; handoff: Handoff; focusedMode?: boolean; onRecipient: (r: Recipient) => void;
+  canReply: boolean; canTemplate: boolean; assist: Assist; handoff: Handoff; aiControl?: InboxAiControl; focusedMode?: boolean; onRecipient: (r: Recipient) => void;
   onDirtyChange: (dirty: boolean) => void; onBack: () => void; replyDirty: boolean;
 }) {
   const zh = useScope()?.presentationLocale === "zh-TW";
@@ -1374,6 +1391,10 @@ function Thread({ scope, id, initial, preview, initialUnread, inboxScope, work, 
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const moreMenuWrap = useRef<HTMLDivElement>(null);
   const moreMenuBtn = useRef<HTMLButtonElement>(null);
+  const [aiPopOpen, setAiPopOpen] = useState(false);
+  const [aiPopError, setAiPopError] = useState<string | null>(null);
+  const aiPopWrap = useRef<HTMLDivElement>(null);
+  const aiPopBtn = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!moreMenuOpen) return;
     const onPointerDown = (event: PointerEvent) => {
@@ -1389,6 +1410,21 @@ function Thread({ scope, id, initial, preview, initialUnread, inboxScope, work, 
       window.removeEventListener("keydown", onKeyDown);
     };
   }, [moreMenuOpen]);
+  useEffect(() => {
+    if (!aiPopOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (aiPopWrap.current && !aiPopWrap.current.contains(event.target as Node)) setAiPopOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { event.preventDefault(); setAiPopOpen(false); aiPopBtn.current?.focus({ preventScroll: true }); }
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [aiPopOpen]);
   const title = headerRow ? contactName(headerRow, phone, linked, zh, record?.name) : (zh ? "對話" : "Conversation");
   const group = linked && id.endsWith("@g.us");
   const subtitle = group ? (zh ? "WhatsApp 群組" : "WhatsApp group") : phone ?? phoneUnavailable(zh);
@@ -1460,6 +1496,92 @@ function Thread({ scope, id, initial, preview, initialUnread, inboxScope, work, 
         </div>;
       })()}
       <div className="waba-thread-head-actions">
+        {aiControl && (() => {
+          const eff = resolveEffectiveChatMode({
+            conversationId: id,
+            handoffAt: c?.handoffAt ?? null,
+            state: aiControl.state,
+            fallbackCopilotMode: aiControl.fallbackCopilotMode,
+            zh,
+          });
+          const effInfo = modeMeta(eff.mode, zh);
+          const pillLabel = eff.source === "paused" && eff.remainingMinutes
+            ? (zh ? `暫停 ${eff.remainingMinutes}m` : `Paused ${eff.remainingMinutes}m`)
+            : eff.source === "handoff"
+              ? (zh ? "人工接手" : "Takeover")
+              : `${zh ? "AI" : "AI"} · ${effInfo.shortLabel}`;
+          return <div ref={aiPopWrap} className="waba-ai-pop-wrap">
+            <button
+              ref={aiPopBtn}
+              type="button"
+              className="waba-ai-trigger"
+              data-tone={eff.source === "paused" || eff.source === "handoff" ? "warn" : effInfo.tone}
+              aria-haspopup="dialog"
+              aria-expanded={aiPopOpen}
+              onClick={() => { setAiPopError(null); setAiPopOpen(openNow => !openNow); }}
+            >
+              <span className="waba-work-dot" aria-hidden="true" />
+              <span>{pillLabel}</span>
+            </button>
+            {aiPopOpen && <div className="waba-ai-pop" role="dialog" aria-label={zh ? "對話 AI 控制" : "Chat AI control"}>
+              <div className="waba-ai-pop-head">
+                <strong>{zh ? "AI 回覆模式" : "AI control"}</strong>
+                <span className="waba-muted">{eff.sourceLabel}</span>
+              </div>
+              <div className="waba-ai-ladder" role="radiogroup" aria-label={zh ? "對話 AI 模式" : "Chat AI mode"}>
+                {WABA_CHAT_MODES.map(m => {
+                  const info = modeMeta(m, zh);
+                  const selected = eff.source !== "paused" && eff.source !== "handoff" && eff.mode === m;
+                  return <button
+                    key={m}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    className="waba-ai-step"
+                    data-selected={selected ? "yes" : "no"}
+                    data-tone={info.tone}
+                    disabled={!aiControl.canEditRules || aiControl.busy}
+                    onClick={() => {
+                      setAiPopError(null);
+                      void aiControl.onSaveChatMode(id, m).catch(e => {
+                        setAiPopError(e instanceof Error ? e.message : (zh ? "更新模式失敗。" : "Failed to update mode."));
+                      });
+                    }}
+                  >
+                    <span>{info.shortLabel}</span>
+                  </button>;
+                })}
+              </div>
+              <p className="waba-muted">{eff.source === "paused" || eff.source === "handoff" ? eff.sourceLabel : effInfo.hint}</p>
+              {aiPopError && <p className="waba-ai-err" role="alert">{aiPopError}</p>}
+              <div className="waba-ai-pop-foot">
+                {eff.source === "chat" && eff.rule && aiControl.canEditRules && (
+                  <Button size="sm" variant="ghost" disabled={aiControl.busy} onClick={() => {
+                    setAiPopError(null);
+                    void aiControl.onResetChatMode(eff.rule!.ruleId).catch(e => {
+                      setAiPopError(e instanceof Error ? e.message : (zh ? "重設失敗。" : "Reset failed."));
+                    });
+                  }}>{zh ? "恢復繼承規則" : "Reset override"}</Button>
+                )}
+                {aiControl.canPause && (eff.source === "paused" ? (
+                  <Button size="sm" variant="primary" disabled={aiControl.busy} onClick={() => {
+                    setAiPopError(null);
+                    void aiControl.onPauseChat(id, "resume").catch(e => {
+                      setAiPopError(e instanceof Error ? e.message : (zh ? "恢復失敗。" : "Resume failed."));
+                    });
+                  }}>{zh ? "恢復 AI" : "Resume AI"}</Button>
+                ) : (
+                  <Button size="sm" variant="ghost" disabled={aiControl.busy} onClick={() => {
+                    setAiPopError(null);
+                    void aiControl.onPauseChat(id, "pause", 30).catch(e => {
+                      setAiPopError(e instanceof Error ? e.message : (zh ? "暫停失敗。" : "Pause failed."));
+                    });
+                  }}>{zh ? "暫停 30 分鐘" : "Pause 30m"}</Button>
+                ))}
+              </div>
+            </div>}
+          </div>;
+        })()}
         {headerRow && <button
           type="button"
           className="waba-head-ico-btn"

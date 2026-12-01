@@ -16,18 +16,18 @@
     {
       "name": "client.js",
       "media_type": "text/javascript",
-      "size": 214428,
-      "sha256": "sha256:f5858224958037e33a8536fe6bf239aec55f15ed8cf741f000b0720e46d9e400"
+      "size": 232487,
+      "sha256": "sha256:e517487d61f2a5b66601b7c889e134f320f302081acb9e908d39dfcf40049b23"
     },
     {
       "name": "waba.css",
       "media_type": "text/css",
-      "size": 68860,
-      "sha256": "sha256:a4c29eb7b8a7874dcff9078fbecfea8031ae00f04f1abc24d0d409ddf18fdc13"
+      "size": 71890,
+      "sha256": "sha256:b7e90e367cebd09378a207ee33e6e976a28fdae8e3cd04c72b76fac57d348cf1"
     }
   ],
   "provenance": {
-    "source_digest": "sha256:586146801fc29f7718d4fbd9b2b18bc2b1c768812ba9341d99f0036c35be44f2",
+    "source_digest": "sha256:390b480494719f605a87bbf6ba7e6a3fb0553d496e803e41f2fd060de5c6a703",
     "sdk_digest": "sha256:fd65c974511e63b3996e9fa7e438fb4e39df5f508d11636116ef150fcc123e35",
     "toolchain_digest": "sha256:e21cfc8222db408abe6ba5a482520639d9cf4b96481c19aff4b4246af8a65e42"
   },
@@ -63,6 +63,10 @@
     "chat.whatsapp.open",
     "whatsapp.draft.show",
     "whatsapp.draft.discard",
+    "whatsapp.ai_rules.list",
+    "whatsapp.ai_rules.upsert",
+    "whatsapp.ai_rules.delete",
+    "whatsapp.ai_pause.set",
     "whatsapp.handoff.set",
     "screen.route.patch",
     "whatsapp.reply.send",

@@ -5,6 +5,18 @@ import { findReadObservation,getScope,markUnreachable,routable,scopeError,useHos
 import type { Section } from "../../bridge/services";
 import Broadcasts from "./Broadcasts";
 import AiAgent from "./AiAgent";
+import {
+  aiPauseSupported,
+  aiRulesEditable,
+  aiRulesSupported,
+  readAiControlState,
+  removeAiRule,
+  saveAiRule,
+  updateChatAiPause,
+  type WabaAiControlState,
+  type WabaChatMode,
+  type WabaRuleScope,
+} from "./aiRules";
 import Connection from "./Connection";
 import { parsePreferencesReceipt,readPreferences,savePreferences,type Preferences,type Provider,type SavedPreferences } from "./preferences";
 import Inbox, { type InboxQueue } from "./Inbox";
@@ -126,6 +138,21 @@ export default function WabaScreen() {
   const [returnError, setReturnError] = useState(false);
   const [navError, setNavError] = useState(false);
   const [localInboxId, setLocalInboxId] = useState<string | null>(null);
+  const [aiState, setAiState] = useState<WabaAiControlState | null>(null);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [aiReadVersion, setAiReadVersion] = useState(0);
+  const rulesEnabled = aiRulesSupported(snapshot?.actions);
+  useEffect(() => {
+    if (!installScope || !rulesEnabled) return;
+    let active = true;
+    setAiError(null);
+    void readAiControlState(installScope).then(
+      next => { if (active) setAiState(next); },
+      err => { if (active) setAiError(err instanceof Error ? err.message : "Failed to load AI rules."); },
+    );
+    return () => { active = false; };
+  }, [installScope, rulesEnabled, aiReadVersion]);
   useLayoutEffect(() => {
     if (routeFocus.current !== section) return;
     const heading = document.getElementById(section === "inbox" ? "waba-inbox-title"
@@ -162,6 +189,65 @@ export default function WabaScreen() {
   // get the reads); the host independently refuses every write it did not grant.
   const can = (...verbs: string[]) => verbs.every(v => actions.includes(v));
   const canEdit = can("records.create", "records.update");
+  const canEditAi = aiRulesEditable(actions);
+  const canPauseAi = aiPauseSupported(actions);
+  async function handleSaveAiRule(input: {
+    scope: WabaRuleScope;
+    scopeKey?: string;
+    mode: WabaChatMode;
+    label?: string | null;
+    mentionAliases?: string[];
+  }) {
+    if (!installScope) return;
+    setAiBusy(true);
+    setAiError(null);
+    try {
+      const rule = await saveAiRule(installScope, input);
+      setAiState(prev => {
+        const base: WabaAiControlState = prev ?? { viewerRole: canEditAi ? "owner" : "member", rules: [], pauses: [] };
+        const filtered = base.rules.filter(r => !(r.scope === rule.scope && r.scopeKey === rule.scopeKey));
+        return { ...base, rules: [rule, ...filtered] };
+      });
+    } finally {
+      setAiBusy(false);
+    }
+  }
+  async function handleDeleteAiRule(ruleId: string) {
+    if (!installScope) return;
+    setAiBusy(true);
+    setAiError(null);
+    try {
+      await removeAiRule(installScope, ruleId);
+      setAiState(prev => prev ? { ...prev, rules: prev.rules.filter(r => r.ruleId !== ruleId) } : prev);
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : "Failed to delete AI rule.");
+      throw err;
+    } finally {
+      setAiBusy(false);
+    }
+  }
+  async function handlePauseAiChat(conversationId: string, action: "pause" | "resume", durationMinutes = 30) {
+    if (!installScope) return;
+    setAiBusy(true);
+    setAiError(null);
+    try {
+      const pause = await updateChatAiPause(installScope, {
+        conversationId,
+        action,
+        ...(action === "pause" ? { durationMinutes, reason: "manual_pause" } : {}),
+      });
+      setAiState(prev => {
+        const base: WabaAiControlState = prev ?? { viewerRole: canEditAi ? "owner" : "member", rules: [], pauses: [] };
+        const filtered = base.pauses.filter(p => p.conversationId !== conversationId);
+        return { ...base, pauses: pause ? [pause, ...filtered] : filtered };
+      });
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : "Failed to update AI pause.");
+      throw err;
+    } finally {
+      setAiBusy(false);
+    }
+  }
   async function apply(profile: Preferences) {
     if (!installScope || saved === undefined || replyDirty || saveInProgress.current || saveError || !canEdit) return;
     saveInProgress.current = true;
@@ -224,7 +310,21 @@ export default function WabaScreen() {
         {saveNotice}
         {returnError && <ErrorNotice bare>{zh ? "無法開啟收件匣，請從側欄選取收件匣。" : "Couldn’t open the Inbox. Choose Inbox in the sidebar."}</ErrorNotice>}
       </div>
-      {provider && <AiAgent mode={mode} editable={canEdit && !replyDirty && !saveError} busy={saving} onMode={reply_mode => { void apply({ provider, reply_mode }); }} />}
+      {provider && <AiAgent
+        mode={mode}
+        editable={canEdit && !replyDirty && !saveError}
+        busy={saving}
+        onMode={reply_mode => { void apply({ provider, reply_mode }); }}
+        rulesSupported={rulesEnabled}
+        canEditRules={canEditAi}
+        aiState={aiState}
+        aiBusy={aiBusy}
+        aiError={aiError}
+        onRetryAi={() => setAiReadVersion(v => v + 1)}
+        onSaveRule={handleSaveAiRule}
+        onDeleteRule={handleDeleteAiRule}
+        onResumePause={conversationId => handlePauseAiChat(conversationId, "resume")}
+      />}
       {linked && <Notice>{zh ? "只供測試帳戶使用。服務異常中止時，可能會遺失傳入訊息。" : "Test accounts only. Incoming messages can be lost after a crash."}</Notice>}
       {scope && <Connection key={provider} scope={scope} canConnect={viewer.canConnect} />}
     </div> : !scope ? <EmptyState name="connection" title={zh ? "選擇 WhatsApp 連線" : "Choose a WhatsApp connection"}>{zh ? "請由工作區擁有人在設定中選取連線。" : "A workspace owner needs to choose a connection in Settings."} <Button size="sm" onClick={() => { setReturnError(false); void go("connection").catch(() => setReturnError(true)); }}>{zh ? "開啟設定" : "Open Settings"}</Button>{returnError && <p>{zh ? "請在側欄選取設定。" : "Choose Settings in the sidebar."}</p>}</EmptyState>
@@ -238,7 +338,33 @@ export default function WabaScreen() {
       : <>
         {readError && confirmedVisit !== visit && <ErrorNotice onRetry={refresh}>{zh ? "無法確認 WhatsApp 連線。" : "Couldn’t confirm the WhatsApp connection."}</ErrorNotice>}
         {navError && <ErrorNotice onRetry={() => { void go("templates").catch(() => setNavError(true)); }}>{zh ? "無法開啟範本。" : "Couldn’t open Templates."}</ErrorNotice>}
-        <Inbox key={effectiveProvider} scope={scope} canReply={viewer.canReply} canTemplate={viewer.canTemplate} assist={assist} handoff={handoff} routeId={linked ? null : route.record_id} initialId={localInboxId} routeParamId={routeParamId} initialFilter={routeParamFilter} hasRouteParams={hasRouteParams} onRecipient={to => { setRecipient(to); void go("templates").catch(() => setNavError(true)); }} replyDirty={replyDirty} onDirtyChange={setReplyDirty} openSettings={() => go("connection")} />
+        <Inbox
+          key={effectiveProvider}
+          scope={scope}
+          canReply={viewer.canReply}
+          canTemplate={viewer.canTemplate}
+          assist={assist}
+          handoff={handoff}
+          routeId={linked ? null : route.record_id}
+          initialId={localInboxId}
+          routeParamId={routeParamId}
+          initialFilter={routeParamFilter}
+          hasRouteParams={hasRouteParams}
+          onRecipient={to => { setRecipient(to); void go("templates").catch(() => setNavError(true)); }}
+          replyDirty={replyDirty}
+          onDirtyChange={setReplyDirty}
+          openSettings={() => go("connection")}
+          aiControl={rulesEnabled ? {
+            state: aiState,
+            busy: aiBusy,
+            canEditRules: canEdit && canEditAi,
+            canPause: canPauseAi,
+            fallbackCopilotMode: mode,
+            onSaveChatMode: (conversationId, nextMode) => handleSaveAiRule({ scope: "chat", scopeKey: conversationId, mode: nextMode }),
+            onResetChatMode: handleDeleteAiRule,
+            onPauseChat: handlePauseAiChat,
+          } : undefined}
+        />
       </>}
   </main>;
 }
