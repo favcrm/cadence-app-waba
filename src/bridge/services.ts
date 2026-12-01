@@ -34,6 +34,23 @@ export interface CallArgs {
   "chat.whatsapp.open": { conversation_id: string };
   "whatsapp.draft.show": { conversation_id: string };
   "whatsapp.draft.discard": { conversation_id: string };
+  // AOS-849 / WABA-14: workspace/channel/tag/chat AI control rules and human pauses.
+  "whatsapp.ai_rules.list": Record<string, never>;
+  "whatsapp.ai_rules.upsert": {
+    scope: "chat" | "channel" | "tag" | "default";
+    scope_key?: string;
+    mode: "off" | "read_only" | "mention" | "assist" | "auto";
+    label?: string | null;
+    mention_aliases?: string[];
+  };
+  "whatsapp.ai_rules.delete": { rule_id: string };
+  "whatsapp.ai_pause.set": {
+    conversation_id: string;
+    action: "pause" | "resume";
+    duration_ms?: number;
+    duration_minutes?: number;
+    reason?: string;
+  };
   // CAD-1651 (favcrm/cadence#1199): takeover. Set is an operator write; release is a host confirm card.
   "whatsapp.handoff.set": { conversation_id: string };
   "screen.route.patch": { section?: Section; view?: "list" | "new"; record_id?: string | null; segment_id?: string | null; params?: Record<string, string>; replace?: boolean };
@@ -67,6 +84,10 @@ export const CALL_FIELDS: Record<keyof CallArgs, readonly string[]> = {
   "whatsapp.broadcast.draft": ["broadcast_id", "name", "template_id", "body_parameters", "audience"],
   "whatsapp.broadcast.test.prepare": ["broadcast_id", "to"], "whatsapp.broadcast.prepare": ["broadcast_id", "send_at"],
   "chat.whatsapp.open": ["conversation_id"], "whatsapp.draft.show": ["conversation_id"], "whatsapp.draft.discard": ["conversation_id"],
+  "whatsapp.ai_rules.list": [],
+  "whatsapp.ai_rules.upsert": ["scope", "scope_key", "mode", "label", "mention_aliases"],
+  "whatsapp.ai_rules.delete": ["rule_id"],
+  "whatsapp.ai_pause.set": ["conversation_id", "action", "duration_ms", "duration_minutes", "reason"],
   "whatsapp.handoff.set": ["conversation_id"],
   "screen.route.patch": ["section", "view", "record_id", "segment_id", "params", "replace"],
 };
@@ -80,9 +101,10 @@ export const SLOT_FIELDS: Record<keyof SlotArgs, readonly string[]> = {
 export const OPERATIONS = [...Object.keys(CALL_FIELDS), ...Object.keys(SLOT_FIELDS)];
 const LINKED_CALLS = new Set(["whatsapp.status", "whatsapp.connect_session", "whatsapp.conversations.list", "whatsapp.conversations.show", "whatsapp.messages", "whatsapp.reply.prepare", "whatsapp.reply.status", "whatsapp.draft.show", "whatsapp.draft.discard"]);
 const LINKED_SLOTS = new Set(["whatsapp.reply.send"]);
+const WORKSPACE_HOST_CALLS = new Set(["whatsapp.ai_rules.list", "whatsapp.ai_rules.upsert", "whatsapp.ai_rules.delete", "whatsapp.ai_pause.set"]);
 function providerArgs(scope: DisplayScope, verb: string, args: Bag, slot: boolean): Bag {
   const clean = cleanArgs(verb, args, slot);
-  if (scope.provider !== "linked" || verb.startsWith("records.")) return clean;
+  if (scope.provider !== "linked" || verb.startsWith("records.") || (!slot && WORKSPACE_HOST_CALLS.has(verb))) return clean;
   if (!(slot ? LINKED_SLOTS : LINKED_CALLS).has(verb)) throw new ApiError("This operation is not available for linked devices.", 400);
   return { ...clean, provider: "linked" };
 }
