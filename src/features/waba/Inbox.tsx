@@ -8,6 +8,7 @@ import ContactDrawer,{ threadStateLabel } from "./ContactDrawer";
 import { dueLabel,effectiveThreadState,listThreadWork,saveThreadWork,validWorkRef,type ThreadState,type ThreadWork } from "./inboxWork";
 import { useWorkBrowse } from "./useWorkBrowse";
 import { useLivePoll } from "./useLivePoll";
+import { refreshPage } from "./paging";
 import type { Recipient } from "./Templates";
 import { declinedReason,errorText,formatConversationPreviewText,formatMediaBytes,formatMediaDuration,isPdfMedia,mediaAspectRatio,mediaBadge,mediaExtTone,mediaKindLabel,mediaMetaSummary,parseConversation,parseConversations,parseDraft,parseMessages,parsePrepared,parseReplyStatus,sendState,when,windowOpen,type Conversation,type ConversationRow,type Draft,type LinkedMediaInfo,type Message,type ReplyState,type ReplyStatus } from "./door";
 
@@ -225,12 +226,20 @@ export default function Inbox({ scope, canReply, canTemplate, assist, handoff, r
   const [settingsError, setSettingsError] = useState(false);
   const [rows, setRows] = useState<ConversationRow[]>(() => initialCached?.rows ?? []);
   const [cursor, setCursor] = useState<string | null>(() => initialCached?.cursor ?? null);
+  const cursorRef = useRef(cursor);
+  cursorRef.current = cursor;
   const [list, setList] = useState<"loading" | "indexing" | "ok" | "more" | "failed">(() => initialCached ? "ok" : "loading");
   const listRequest = useRef(0);
+  const listAuthoritative = useRef(false);
+  const listHeadCursor = useRef<string | null>(null);
+  const [listReady, setListReady] = useState(false);
+  const [listRefreshError, setListRefreshError] = useState(false);
   const foregroundList = useRef(false);
   const [filter, setFilter] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const searchReturnFocus = useRef<HTMLElement | null>(null);
   const focusSearchOnOpen = useRef(false);
   const [queue, setQueue] = useState<Queue>(() => initialFilter ?? "all");
   const [inboxScope, setInboxScope] = useState<string | null>(() => (linked ? initialCached?.inboxScope ?? null : null));
@@ -295,9 +304,17 @@ export default function Inbox({ scope, canReply, canTemplate, assist, handoff, r
         liveInbox.current = nextInbox;
         setInboxScope(nextInbox); setWork(emptyWorkIndex()); setWorkError(false);
       }
+      const refreshed = listAuthoritative.current && !changed && !after && quiet
+        ? refreshPage({ rows: rowsRef.current, cursor: cursorRef.current }, listHeadCursor.current, got, row => row.conversationId)
+        : got;
+      if (!after || changed) {
+        listHeadCursor.current = got.cursor;
+        listAuthoritative.current = true;
+        setListReady(true);
+        setListRefreshError(false);
+      }
       setRows(r => {
-        const merged = changed ? got.rows : after ? [...r, ...got.rows.filter(n => !r.some(o => o.conversationId === n.conversationId))]
-          : quiet ? [...got.rows, ...r.filter(o => !got.rows.some(n => n.conversationId === o.conversationId))] : got.rows;
+        const merged = after && !changed ? [...r, ...got.rows.filter(n => !r.some(o => o.conversationId === n.conversationId))] : refreshed.rows;
         const activeId = selectedRef.current;
         const visibleNow = typeof document === "undefined" ? true : document.visibilityState === "visible";
         const nextRows = merged.map(rowItem => {
@@ -323,7 +340,7 @@ export default function Inbox({ scope, canReply, canTemplate, assist, handoff, r
         });
         return sameConversationRows(r, nextRows) ? r : nextRows;
       });
-      setCursor(c => quiet && c && !changed ? c : got.cursor); setList(l => l === "ok" ? l : "ok");
+      setCursor(refreshed.cursor); setList(l => l === "ok" ? l : "ok");
       if (nextInbox && got.rows.length) {
         const refs = got.rows.flatMap(r => r.work ? [r.work.ref] : []);
         try {
@@ -359,6 +376,7 @@ export default function Inbox({ scope, canReply, canTemplate, assist, handoff, r
         setOpening(false); setOpenError(false); setQueue("all"); setRows([]); setCursor(null);
         setWork(emptyWorkIndex()); setWorkError(false); setList("failed");
       } else if (!quiet) setList("failed");
+      if (quiet && !listAuthoritative.current) setListRefreshError(true);
       return false;
     }
     finally { if (!quiet && request === listRequest.current) foregroundList.current = false; }
@@ -451,6 +469,12 @@ export default function Inbox({ scope, canReply, canTemplate, assist, handoff, r
     setLocal(routeParamId);
     setOpenError(false);
   }, [routeParamId]);
+  const prevInitialId = useRef(initialId);
+  useEffect(() => {
+    if (prevInitialId.current === initialId) return;
+    prevInitialId.current = initialId;
+    if (initialId !== null) { setResolved(null); setLocal(initialId); setOpenError(false); }
+  }, [initialId]);
   const prevInitialFilter = useRef(initialFilter);
   useEffect(() => {
     if (prevInitialFilter.current === initialFilter) return;
@@ -576,13 +600,15 @@ export default function Inbox({ scope, canReply, canTemplate, assist, handoff, r
   }, [searchExpanded]);
   useEffect(() => {
     const onGlobalKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented) return;
       const target = event.target as HTMLElement | null;
+      if (!listRef.current?.getClientRects().length || document.querySelector('dialog[open], [role="dialog"], .waba-frame-drawer')) return;
       if (target && (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || target.isContentEditable)) return;
       event.preventDefault();
-      focusSearchOnOpen.current = true;
+      searchReturnFocus.current = target;
       setQueueFilterOpen(false);
-      setSearchOpen(true);
+      if (searchInputRef.current) searchInputRef.current.focus();
+      else { focusSearchOnOpen.current = true; setSearchOpen(true); }
     };
     window.addEventListener("keydown", onGlobalKeyDown);
     return () => window.removeEventListener("keydown", onGlobalKeyDown);
@@ -594,7 +620,7 @@ export default function Inbox({ scope, canReply, canTemplate, assist, handoff, r
   const browseLabel = queue === "due" ? (zh ? "查找跟進事項…" : "Finding follow-ups…") : (zh ? "搜尋已儲存名稱…" : "Searching saved names…");
   const isFocusedMode = focusedThread && selected !== null && !newMessage;
   return <section className="waba-page waba-inbox" data-selected={newMessage || selected ? "yes" : "no"} data-focused-thread={isFocusedMode ? "yes" : "no"} aria-label={zh ? "收件匣" : "Inbox"}>
-    <div className="waba-list" aria-labelledby="waba-inbox-title">
+    <div ref={listRef} className="waba-list" aria-labelledby="waba-inbox-title">
       <header className="waba-list-head">
         <div className="waba-head">
           <h1 id="waba-inbox-title" tabIndex={-1}>{zh ? "收件匣" : "Inbox"}</h1>
@@ -608,6 +634,12 @@ export default function Inbox({ scope, canReply, canTemplate, assist, handoff, r
                 e.preventDefault();
                 setFilter("");
                 setSearchOpen(false);
+                const previous = searchReturnFocus.current;
+                searchReturnFocus.current = null;
+                requestAnimationFrame(() => {
+                  if (previous?.isConnected && previous.getClientRects().length) previous.focus();
+                  else document.querySelector<HTMLElement>(".waba-search-trigger")?.focus();
+                });
               }
             }} onBlur={() => {
               if (!filter.trim()) setSearchOpen(false);
@@ -646,7 +678,7 @@ export default function Inbox({ scope, canReply, canTemplate, assist, handoff, r
                 </div>}
               </div>}
             </div> : <span />}
-            <button type="button" className="waba-search-trigger" aria-label={zh ? "搜尋對話" : "Search conversations"} title={zh ? "搜尋對話 (/)" : "Search conversations (/)"} onClick={() => { focusSearchOnOpen.current = true; setQueueFilterOpen(false); setSearchOpen(true); }}>
+            <button type="button" className="waba-search-trigger" aria-label={zh ? "搜尋對話" : "Search conversations"} title={zh ? "搜尋對話 (/)" : "Search conversations (/)"} onClick={e => { searchReturnFocus.current = e.currentTarget; focusSearchOnOpen.current = true; setQueueFilterOpen(false); setSearchOpen(true); }}>
               <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5" /><path d="m10.5 10.5 3 3" /></svg>
             </button>
           </>}
@@ -657,6 +689,7 @@ export default function Inbox({ scope, canReply, canTemplate, assist, handoff, r
         <span>{zh ? `顯示 ${visibleCount} 項 · ${activeQueueLabel}` : `Showing ${visibleCount} · ${activeQueueLabel}`}</span>
         <button type="button" className="waba-active-reset" onClick={() => setQueue("all")}>{zh ? "重設" : "Reset"}</button>
       </div>}
+      {listRefreshError && <ErrorNotice bare onRetry={() => { setListRefreshError(false); void page(null, true); }}>{zh ? "無法更新對話。" : "Couldn’t refresh conversations."}</ErrorNotice>}
       {workError && queue !== "due" && <ErrorNotice bare onRetry={() => { void page(null, true); }}>{zh ? "無法載入跟進狀態。" : "Couldn’t refresh conversation work."}</ErrorNotice>}
       {opening && <Loading>{zh ? "正在開啟對話…" : "Opening conversation…"}</Loading>}
       {openError && <ErrorNotice bare>{zh ? "無法開啟對話。請檢查已連結帳戶。" : "Couldn’t open that conversation. Check the linked account."}</ErrorNotice>}
@@ -720,7 +753,7 @@ export default function Inbox({ scope, canReply, canTemplate, assist, handoff, r
             </button>
           </li>;
         })}</ul>}
-        {cursor && !failed && queue !== "due" && <div className="waba-page-more"><Button size="sm" loading={list === "more" || list === "indexing"} onClick={() => { void page(cursor); }}>{zh ? "載入更多" : "Load more"}</Button></div>}
+        {cursor && !failed && queue !== "due" && <div className="waba-page-more"><Button size="sm" disabled={!listReady} loading={list === "more" || list === "indexing"} onClick={() => { void page(cursor); }}>{zh ? "載入更多" : "Load more"}</Button></div>}
         {browse.page?.cursor && browse.page.state !== "failed" && <div className="waba-page-more"><Button size="sm" loading={browse.page.state === "loading"} onClick={() => { void browse.load(browse.page?.cursor); }}>{zh ? "更多結果" : "More results"}</Button></div>}
       </div>
     </div>
@@ -815,6 +848,10 @@ function Thread({ scope, id, initial, preview, initialUnread, inboxScope, work, 
   }>({ workLink: null, record: undefined, checked: false });
   const [indexing, setIndexing] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
+  const messagesAuthoritative = useRef(false);
+  const messageHeadCursor = useRef<string | null>(null);
+  const [messagesReady, setMessagesReady] = useState(false);
+  const [messagesRefreshError, setMessagesRefreshError] = useState(false);
   const messageRequest = useRef(0);
   const foregroundMessages = useRef(false);
   const timeline = useRef<HTMLDivElement>(null);
@@ -1001,6 +1038,14 @@ function Thread({ scope, id, initial, preview, initialUnread, inboxScope, work, 
         () => setIndexing(true),
       );
       if (!got) return true;
+      const hadAuthoritativeMessages = messagesAuthoritative.current;
+      const previousHeadCursor = messageHeadCursor.current;
+      if (!after) {
+        messageHeadCursor.current = got.cursor;
+        messagesAuthoritative.current = true;
+        setMessagesReady(true);
+        setMessagesRefreshError(false);
+      }
       setIndexing(i => i ? false : i);
       // A dock resize can change the scroll extent in the same commit as an
       // older page. Anchor a retained row, not the height including the dock.
@@ -1008,18 +1053,11 @@ function Thread({ scope, id, initial, preview, initialUnread, inboxScope, work, 
       const previousAnchor = row ? { row, top: row.offsetTop } : undefined;
       setMessages(m => {
         if (m.state === "ok" && (after || quiet)) {
-          const nextRows = after
-            ? [...m.value.rows, ...got.rows.filter(n => !m.value.rows.some(o => o.id === n.id))]
-            : [...got.rows, ...m.value.rows.filter(o => !got.rows.some(n => n.id === o.id))];
-          if (!after && sameMessageRows(m.value.rows, nextRows)) return m;
-          return {
-            state: "ok",
-            value: {
-              rows: nextRows,
-              cursor: quiet ? m.value.cursor : got.cursor,
-              ...(previousAnchor ? { previousAnchor } : {}),
-            },
-          };
+          const next = after
+            ? { rows: [...m.value.rows, ...got.rows.filter(n => !m.value.rows.some(o => o.id === n.id))], cursor: got.cursor }
+            : hadAuthoritativeMessages ? refreshPage(m.value, previousHeadCursor, got, row => row.id) : got;
+          if (!after && m.value.cursor === next.cursor && sameMessageRows(m.value.rows, next.rows)) return m;
+          return { state: "ok", value: { ...next, ...(previousAnchor ? { previousAnchor } : {}) } };
         }
         return { state: "ok", value: { rows: got.rows, cursor: got.cursor } };
       });
@@ -1027,6 +1065,7 @@ function Thread({ scope, id, initial, preview, initialUnread, inboxScope, work, 
     } catch (e) {
       if (request !== messageRequest.current) return true;
       setIndexing(false);
+      if (quiet && !messagesAuthoritative.current) setMessagesRefreshError(true);
       setMessages(m => quiet && m.state === "ok" ? m : { state: "failed", text: errorText(e, "Messages could not be read.") });
       return false;
     }
@@ -1537,10 +1576,11 @@ function Thread({ scope, id, initial, preview, initialUnread, inboxScope, work, 
           }}>
             <div className="waba-timeline-inner">
               {conversation.state === "failed" && <ErrorNotice onRetry={() => { void show(); }}>{conversation.text}</ErrorNotice>}
+              {messagesRefreshError && <ErrorNotice bare onRetry={() => { setMessagesRefreshError(false); void read(null, true); }}>{zh ? "無法更新訊息。" : "Couldn’t refresh messages."}</ErrorNotice>}
               {messages.state === "loading" ? <ThreadSkeleton zh={zh} />
                 : messages.state === "failed" ? <ErrorNotice onRetry={() => { void read(); }}>{messages.text}</ErrorNotice>
                 : <>
-                  {messages.value.cursor && <div className="waba-history-more"><Button size="sm" loading={loadingOlder || indexing} onClick={() => loadOlder(messages.value.cursor!)}>{zh ? "載入較早訊息" : "Load older messages"}</Button></div>}
+                  {messages.value.cursor && <div className="waba-history-more"><Button size="sm" disabled={!messagesReady} loading={loadingOlder || indexing} onClick={() => loadOlder(messages.value.cursor!)}>{zh ? "載入較早訊息" : "Load older messages"}</Button></div>}
                   {!ordered.length && !visibleOptimistic.length ? <EmptyState title={zh ? "沒有訊息" : "No messages"} name="messages" /> : <ol className="waba-messages" aria-label="Messages">{(() => {
                     let unreadDividerId: string | null = null;
                     if (unreadDividerCount > 0 && ordered.length > 0) {

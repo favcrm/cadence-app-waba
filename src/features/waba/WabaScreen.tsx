@@ -22,6 +22,7 @@ export default function WabaScreen() {
     return obs === undefined ? undefined : parsePreferencesReceipt(obs, initial.scope.installId) ?? undefined;
   });
   const [readError, setReadError] = useState(false);
+  const [confirmedVisit, setConfirmedVisit] = useState(-1);
   const [saveError, setSaveError] = useState<"owner" | "uncertain" | null>(null);
   const [saving, setSaving] = useState(false);
   const saveInProgress = useRef(false);
@@ -40,8 +41,11 @@ export default function WabaScreen() {
   const installScope = useMemo(() => installId === undefined || digest === undefined ? null : { installId, digest }, [installId, digest]);
   const scope = useMemo(() => installScope && effectiveProvider ? { ...installScope, ...(effectiveProvider === "linked" ? { provider: "linked" as const } : {}) } : null, [installScope, effectiveProvider]);
   const [readVersion, setReadVersion] = useState(0);
-  const refresh = useCallback(() => { setSaveError(null); setReadVersion(n => n + 1); }, []);
+  const refresh = useCallback(() => { setSaveError(null); setConfirmedVisit(-1); setReadVersion(n => n + 1); }, []);
   const section = snapshot?.route.section;
+  const sectionVisit = useRef<{ section: Section | undefined; number: number }>({ section, number: 0 });
+  if (sectionVisit.current.section !== section) sectionVisit.current = { section, number: sectionVisit.current.number + 1 };
+  const visit = sectionVisit.current.number;
   const savedRef = useRef(saved);
   savedRef.current = saved;
   const replyDirtyRef = useRef(replyDirty);
@@ -59,24 +63,25 @@ export default function WabaScreen() {
   useEffect(() => {
     if (!installScope) return;
     let active = true;
-    quietSyncSeq.current += 1;
+    const seq = ++quietSyncSeq.current;
     const latest = getScope();
     const obs = readVersion === 0 && latest
       ? findReadObservation(latest.readObservations, "records.show", { record_id: "waba_settings" })
       : undefined;
     const hydrated = obs === undefined ? null : parsePreferencesReceipt(obs, installScope.installId);
-    if (hydrated && !savedRef.current) setSaved(hydrated);
-    else if (readVersion > 0) setSaved(undefined);
+    if (hydrated && savedRef.current === undefined) setSaved(hydrated);
     setReadError(false);
     void readPreferences(installScope).then(value => {
-      if (!active) return;
+      if (!active || seq !== quietSyncSeq.current || saveInProgress.current || (section === "inbox" && replyDirtyRef.current)) return;
+      savedRef.current = value;
       setSaved(prev => sameSavedPreferences(prev, value) ? prev : value);
+      setConfirmedVisit(visit);
       setPick(null);
     }, () => {
-      if (active && savedRef.current === undefined) setReadError(true);
+      if (active && seq === quietSyncSeq.current && !saveInProgress.current) setReadError(true);
     });
     return () => { active = false; quietSyncSeq.current += 1; };
-  }, [installScope, readVersion]);
+  }, [installScope, readVersion, section, visit]);
   type SavedPref = Awaited<ReturnType<typeof readPreferences>>;
   function sameSavedPreferences(a: SavedPref | undefined, b: SavedPref): boolean {
     if (a === b) return true;
@@ -94,23 +99,17 @@ export default function WabaScreen() {
     void readPreferences(activeScope).then(next => {
       if (!mountedRef.current || quietSyncSeq.current !== seq || saveInProgress.current || replyDirtyRef.current) return;
       if (installScopeRef.current !== activeScope || sectionRef.current !== "inbox") return;
+      setConfirmedVisit(sectionVisit.current.number);
+      setReadError(false);
       const prev = savedRef.current;
       if (prev === undefined || sameSavedPreferences(prev, next)) return;
       savedRef.current = next;
       setSaved(next);
       setPick(null);
     }, () => {
-      // Quiet sync keeps the loaded Inbox intact when a background read fails.
+      if (mountedRef.current && quietSyncSeq.current === seq) setReadError(true);
     });
   }, []);
-  const prevSectionRef = useRef(section);
-  useEffect(() => {
-    const prev = prevSectionRef.current;
-    prevSectionRef.current = section;
-    if (section === "inbox" && prev !== undefined && prev !== "inbox") {
-      syncPreferencesQuiet();
-    }
-  }, [section, syncPreferencesQuiet]);
   useEffect(() => {
     if (section !== "inbox" || typeof document === "undefined") return;
     const onVisibilityChange = () => {
@@ -129,19 +128,20 @@ export default function WabaScreen() {
   const [localInboxId, setLocalInboxId] = useState<string | null>(null);
   useLayoutEffect(() => {
     if (routeFocus.current !== section) return;
-    routeFocus.current = null;
-    const id = section === "inbox" ? "waba-inbox-title"
+    const heading = document.getElementById(section === "inbox" ? "waba-inbox-title"
       : section === "templates" ? "waba-templates-title"
       : section === "broadcasts" ? "waba-broadcasts-title"
-      : "waba-provider-title";
-    document.getElementById(id)?.focus();
-  }, [section]);
+      : "waba-provider-title");
+    if (!heading) return;
+    routeFocus.current = null;
+    heading.focus();
+  }, [section, confirmedVisit, effectiveProvider, readError]);
+  useLayoutEffect(() => {
+    if (section === "inbox" && effectiveProvider === "official" && localInboxId) setLocalInboxId(null);
+  }, [section, effectiveProvider, localInboxId]);
   useEffect(() => {
-    if (section !== "inbox" || effectiveProvider !== "official") {
-      setLocalInboxId(null);
-    }
-    if (effectiveProvider !== "official") setRecipient(null);
-  }, [section, effectiveProvider]);
+    if (effectiveProvider !== "official") { setLocalInboxId(null); setRecipient(null); }
+  }, [effectiveProvider]);
   if (!snapshot || !installScope) return scopeError() ? <ErrorNotice>{scopeError()}</ErrorNotice> : <Loading>Waiting for the verified WhatsApp mount…</Loading>;
   const { route, actions } = snapshot;
   const zh = snapshot.presentationLocale === "zh-TW";
@@ -154,9 +154,9 @@ export default function WabaScreen() {
   async function openConversationFromTemplates(conversation: string) {
     setNavError(false);
     const id = routable(conversation) ? conversation : null;
-    try { await go("inbox", id); }
-    catch { setNavError(true); return; }
     setLocalInboxId(id === null ? conversation : null);
+    try { await go("inbox", id); }
+    catch { setLocalInboxId(null); setNavError(true); }
   }
   // Display affordances only, derived from the host-granted actions (members
   // get the reads); the host independently refuses every write it did not grant.
@@ -165,19 +165,25 @@ export default function WabaScreen() {
   async function apply(profile: Preferences) {
     if (!installScope || saved === undefined || replyDirty || saveInProgress.current || saveError || !canEdit) return;
     saveInProgress.current = true;
+    quietSyncSeq.current++;
     setSaving(true);
     try {
-      setSaved(await savePreferences(installScope, profile, saved?.revision ?? null));
+      const next = await savePreferences(installScope, profile, saved?.revision ?? null);
+      savedRef.current = next;
+      setSaved(next);
+      setConfirmedVisit(visit);
+      setReadError(false);
       setPick(null);
     } catch (error) {
       setSaveError(error instanceof ApiError && error.code === "owner_required" ? "owner" : "uncertain");
     } finally {
       saveInProgress.current = false;
       setSaving(false);
+      if (sectionVisit.current.number !== visit) setReadVersion(n => n + 1);
     }
   }
   const linked = effectiveProvider === "linked";
-  const viewer = { canConnect: can("whatsapp.connect_session"), canReply: can("whatsapp.reply.prepare", "whatsapp.reply.send"), canTemplate: !linked && can("whatsapp.template.prepare", "whatsapp.template.send") };
+  const viewer = { canConnect: can("whatsapp.connect_session"), canReply: can("whatsapp.reply.prepare", "whatsapp.reply.send"), canTemplate: !linked && provider === "official" && confirmedVisit === visit && can("whatsapp.template.prepare", "whatsapp.template.send") };
   const rights = { draft: can("whatsapp.broadcast.draft"), estimate: can("whatsapp.broadcast.estimate"), test: can("whatsapp.broadcast.test.prepare", "whatsapp.broadcast.test.send"), send: can("whatsapp.broadcast.prepare", "whatsapp.broadcast.send"), stop: can("whatsapp.broadcast.stop") };
   const mode = saved?.profile.reply_mode ?? "copilot";
   // Parked assistant drafts apply to both Official and Linked inboxes when copilot mode is active;
@@ -196,8 +202,8 @@ export default function WabaScreen() {
     ? <ErrorNotice bare>{zh ? "只有工作區擁有人可儲存設定。" : "Only a workspace owner can save these settings."}</ErrorNotice>
     : saveError && <ErrorNotice onRetry={refresh}>{zh ? "無法確認儲存結果，請重新讀取設定。" : "Couldn’t confirm the save. Reload the saved settings before trying again."}</ErrorNotice>;
   return <main className="app-outlet waba" key={`${installScope.installId}:${snapshot.digest}`}>
-    {readError ? <ErrorNotice onRetry={refresh}>{zh ? "無法讀取此安裝的 WhatsApp 設定。" : "Couldn’t read the WhatsApp settings for this installation."}</ErrorNotice>
-    : saved === undefined ? <Loading>{zh ? "正在讀取 WhatsApp 設定…" : "Reading WhatsApp settings…"}</Loading>
+    {readError && (saved === undefined || route.section === "templates" || route.section === "broadcasts") ? <ErrorNotice onRetry={refresh}>{zh ? "無法讀取此安裝的 WhatsApp 設定。" : "Couldn’t read the WhatsApp settings for this installation."}</ErrorNotice>
+    : saved === undefined || ((route.section === "templates" || route.section === "broadcasts") && confirmedVisit !== visit) ? <Loading>{zh ? "正在讀取 WhatsApp 設定…" : "Reading WhatsApp settings…"}</Loading>
     : settings ? <div className="waba-settings">
       <header className="waba-head"><h1>{zh ? "設定" : "Settings"}</h1></header>
       <div className="waba-connection-picker">
@@ -222,13 +228,17 @@ export default function WabaScreen() {
       {linked && <Notice>{zh ? "只供測試帳戶使用。服務異常中止時，可能會遺失傳入訊息。" : "Test accounts only. Incoming messages can be lost after a crash."}</Notice>}
       {scope && <Connection key={provider} scope={scope} canConnect={viewer.canConnect} />}
     </div> : !scope ? <EmptyState name="connection" title={zh ? "選擇 WhatsApp 連線" : "Choose a WhatsApp connection"}>{zh ? "請由工作區擁有人在設定中選取連線。" : "A workspace owner needs to choose a connection in Settings."} <Button size="sm" onClick={() => { setReturnError(false); void go("connection").catch(() => setReturnError(true)); }}>{zh ? "開啟設定" : "Open Settings"}</Button>{returnError && <p>{zh ? "請在側欄選取設定。" : "Choose Settings in the sidebar."}</p>}</EmptyState>
-      : route.section === "templates" ? (effectiveProvider === "official" ? <div className="waba-tool-page">
-          {navError && <ErrorNotice bare>{zh ? "無法開啟對話。" : "Couldn’t open the conversation."}</ErrorNotice>}
+      : route.section === "templates" ? (effectiveProvider === "official" && provider === "official" ? <div className="waba-tool-page">
+          {navError && <ErrorNotice onRetry={() => { if (recipient) void openConversationFromTemplates(recipient.conversationId); }}>{zh ? "無法開啟對話。" : "Couldn’t open the conversation."}</ErrorNotice>}
           <Templates scope={scope} canSend={viewer.canTemplate} recipient={recipient} onRecipient={setRecipient} openConversation={id => { void openConversationFromTemplates(id); }} />
         </div> : <EmptyState name="templates" title={zh ? "訊息範本僅適用於官方 API" : "Templates require Official API"}>{zh ? "已連結裝置不支援 WhatsApp 訊息範本。請在設定切換至官方 API (FavCRM)。" : "WhatsApp templates are available only with Official API (FavCRM)."} <Button size="sm" onClick={() => { setReturnError(false); void go("connection").catch(() => setReturnError(true)); }}>{zh ? "開啟設定" : "Open Settings"}</Button></EmptyState>)
-      : route.section === "broadcasts" ? (effectiveProvider === "official" ? <div className="waba-tool-page">
+      : route.section === "broadcasts" ? (effectiveProvider === "official" && provider === "official" ? <div className="waba-tool-page">
           <Broadcasts scope={scope} rights={rights} />
         </div> : <EmptyState name="broadcasts" title={zh ? "群發訊息僅適用於官方 API" : "Broadcasts require Official API"}>{zh ? "已連結裝置不支援群發訊息。請在設定切換至官方 API (FavCRM)。" : "WhatsApp broadcasts are available only with Official API (FavCRM)."} <Button size="sm" onClick={() => { setReturnError(false); void go("connection").catch(() => setReturnError(true)); }}>{zh ? "開啟設定" : "Open Settings"}</Button></EmptyState>)
-      : <Inbox key={effectiveProvider} scope={scope} canReply={viewer.canReply} canTemplate={viewer.canTemplate} assist={assist} handoff={handoff} routeId={linked ? null : route.record_id} initialId={localInboxId} routeParamId={routeParamId} initialFilter={routeParamFilter} hasRouteParams={hasRouteParams} onRecipient={to => { setRecipient(to); void go("templates"); }} replyDirty={replyDirty} onDirtyChange={setReplyDirty} openSettings={() => go("connection")} />}
+      : <>
+        {readError && confirmedVisit !== visit && <ErrorNotice onRetry={refresh}>{zh ? "無法確認 WhatsApp 連線。" : "Couldn’t confirm the WhatsApp connection."}</ErrorNotice>}
+        {navError && <ErrorNotice onRetry={() => { void go("templates").catch(() => setNavError(true)); }}>{zh ? "無法開啟範本。" : "Couldn’t open Templates."}</ErrorNotice>}
+        <Inbox key={effectiveProvider} scope={scope} canReply={viewer.canReply} canTemplate={viewer.canTemplate} assist={assist} handoff={handoff} routeId={linked ? null : route.record_id} initialId={localInboxId} routeParamId={routeParamId} initialFilter={routeParamFilter} hasRouteParams={hasRouteParams} onRecipient={to => { setRecipient(to); void go("templates").catch(() => setNavError(true)); }} replyDirty={replyDirty} onDirtyChange={setReplyDirty} openSettings={() => go("connection")} />
+      </>}
   </main>;
 }

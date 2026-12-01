@@ -1,7 +1,7 @@
 ---
 app: waba
 title: WhatsApp Business
-version: '0.5.9'
+version: '0.5.10'
 summary: Use the official WhatsApp Business connection or a test-only linked device for the inbox and owner-approved replies. The app holds no credentials.
 needs:
   connections: []
@@ -56,9 +56,10 @@ packages that do not declare this storage cannot replace it.
 
 ## Screens
 
-**Inbox** and **Settings** appear in the workspace menu. On an Official API
-installation, open **Inbox → Tools** for Templates, Broadcasts and AI agent.
-Those tools are not shown for linked devices. Old tool URLs open the Inbox.
+**Inbox**, **Templates**, **Broadcasts** and **Settings** appear in the
+workspace menu. Templates and Broadcasts require a freshly confirmed
+Official API connection; linked-device installations see an explanation
+instead. The AI agent mode is configured in Settings.
 
 `screens.json` also declares two Canvas views (`screen-route-params.v1`) so
 agents can open WhatsApp threads live on Cadence Canvas via `canvas_open`:
@@ -117,8 +118,9 @@ agents can open WhatsApp threads live on Cadence Canvas via `canvas_open`:
   typed number (at most 5 per broadcast per day), then a review that
   FavCRM freezes and the operator approves in the host card to send now
   or schedule (5 minutes to 7 days ahead). Results come per recipient.
-  Stop cancels unsent recipients only and is final; clone to send
-  again. "Accepted" or "scheduled" is never a delivery. Meta charges the
+  Undo returns a scheduled broadcast to Draft when available. Stop cancels
+  unsent recipients only and is final; clone to send again. "Accepted" or
+  "scheduled" is never a delivery. Meta charges the
   WhatsApp Business Account per delivered marketing message.
 
 - **AI agent.** An owner can save copilot or human-only reply mode for
