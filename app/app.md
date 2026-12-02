@@ -1,7 +1,7 @@
 ---
 app: waba
 title: WhatsApp Business
-version: '0.5.10'
+version: '0.5.11'
 summary: Use the official WhatsApp Business connection or a test-only linked device for the inbox and owner-approved replies. The app holds no credentials.
 needs:
   connections: []
@@ -123,16 +123,22 @@ agents can open WhatsApp threads live on Cadence Canvas via `canvas_open`:
   "scheduled" is never a delivery. Meta charges the
   WhatsApp Business Account per delivered marketing message.
 
-- **AI agent.** An owner can save copilot or human-only reply mode for
-  the installation. In copilot mode on Official API the Inbox offers "Draft with assistant":
-  the operator confirms
-  the guidance in the host card, the Assistant reads this one
-  conversation (last 20 text messages, phone masked) and parks a draft.
-  Parked drafts (`whatsapp.reply.draft`, read/discard via `whatsapp.draft.show` and
-  `whatsapp.draft.discard`) show as "Assistant draft" in both Official API and Linked
-  Device inboxes with Insert (or Copy beside the board composer) and Discard;
-  a successful send discards the Official draft. Members see the draft read-only.
-  "Automatic replies: unavailable".
+- **AI agent.** On compatible hosts (`whatsapp.ai_rules.*`,
+  `whatsapp.ai_pause.set`), an owner can configure a 5-mode Workspace Default
+  ladder (`Off`, `Read-only`, `Mention`, `Assist`, `Auto`) plus Channel defaults
+  and Tag or Chat overrides (older hosts fall back to copilot or human-only
+  mode). In the Inbox, a compact per-chat AI popover shows the effective mode,
+  rule source, per-chat override controls, and active AI pauses (including the
+  30-minute auto-pause after a human reply, with manual Pause and Resume). On
+  Official API in `Assist`/`Auto`/copilot mode, the Inbox offers "Draft with
+  assistant": the operator confirms the guidance in the host card, the
+  Assistant reads this one conversation (last 20 text messages, phone masked)
+  and parks a draft. Parked drafts (`whatsapp.reply.draft`, read/discard via
+  `whatsapp.draft.show` and `whatsapp.draft.discard`) surface as a
+  ghost-placeholder draft in the Inbox composer (`Tab` accepts into editable
+  text, `Esc` dismisses), or beside the board composer with Insert/Copy and
+  Discard; a successful send discards the Official draft. Members see controls
+  read-only.
 
 - **Takeover.** A taken-over conversation shows "Taken over" (FavCRM's AI is
   paused there). "Take over" pauses it; the app also does so just before your
