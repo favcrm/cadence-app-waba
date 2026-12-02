@@ -17,13 +17,10 @@
 // and commit, and a `published` or `unchanged` status; anything else is refused
 // rather than reported as a completed publication.
 //
-// The native `app check` report supplies only the canonical bundle digest and
-// inventory. A hosted-only package (for example, one declaring
-// `app-storage: [1]`) is honestly refused by the native validator; that
-// refusal is accepted as metadata-only and never rewritten into a
-// compatibility or native-install success. Identity, title, summary and
-// listing are parsed from the actual `app.md` with the pinned complete YAML
-// parser, not from a second metadata file or a regex.
+// Verify the committed WABA screen on its own contract and use portable
+// inspection for other bundle content, the canonical digest and inventory.
+// Native screen-operation vocabulary is not hosted admission; the catalogue
+// verifies the same uploaded bytes and decides which hosted verbs it serves.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
@@ -31,7 +28,9 @@ import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { parse as parseYaml, parseDocument } from "yaml";
 
-const APP_DIR = process.env.APP_DIR ?? "app";
+const ROOT = resolve(import.meta.dirname, "../..");
+const APP_DIR = "app";
+const bundleDir = resolve(ROOT, APP_DIR);
 const UPLOAD_JSON = process.env.APP_UPLOAD_JSON ?? "";
 const EXPECTED_REPOSITORY = process.env.EXPECTED_REPOSITORY ?? "";
 const PUBLISH_URL =
@@ -69,14 +68,6 @@ function bundleFiles(dir, out = {}, root = dir) {
     else out[relative(root, full).split(sep).join("/")] = readFileSync(full, "utf8");
   }
   return out;
-}
-
-function readJson(path, label) {
-  try {
-    return JSON.parse(readFileSync(path, "utf8"));
-  } catch {
-    return refuse(`${label} is missing or not JSON`);
-  }
 }
 
 function manifestDocument(text) {
@@ -128,7 +119,7 @@ function identityText(value, field, limit) {
 
 // --- Manifest identity and listing -------------------------------------------
 const manifest = manifestDocument(
-  readFileSync(resolve(APP_DIR, "app.md"), "utf8"),
+  readFileSync(resolve(bundleDir, "app.md"), "utf8"),
 );
 if (!manifest || typeof manifest !== "object" || Array.isArray(manifest))
   refuse("app.md frontmatter must be a YAML mapping");
@@ -148,34 +139,69 @@ if (
 )
   refuse("app.md listing must be a non-empty JSON-compatible mapping");
 
-// --- Native report: canonical digest and inventory only -----------------------
-const check = readJson(process.env.APP_CHECK_JSON ?? "/tmp/app-check.json", "app check report");
-if (!check || typeof check !== "object" || Array.isArray(check))
-  refuse("app check report is not an object");
-if (check.ok !== true && check.ok !== false)
-  refuse("app check report has no ok verdict");
-if (
-  check.ok === false &&
-  (!check.refusal ||
-    check.refusal.code !== "app_check_content" ||
-    typeof check.refusal.message !== "string" ||
-    check.refusal.message.length === 0)
-)
-  refuse("app check refused before metadata content; no digest/inventory to publish");
-if (check.ok === true) {
-  if (check.name !== app || check.version !== version)
-    refuse("app check identity does not match app.md");
+// The strict native enum can reject a hosted verb before checking the rest
+// of screens.json or its asset facts. First prove the exact committed screen
+// with the app's verifier; a native refusal alone never qualifies it.
+const screenVerification = spawnSync(process.execPath, ["scripts/verify_screen.mjs"], {
+  cwd: ROOT,
+  stdio: ["ignore", "ignore", "inherit"],
+  timeout: 30_000,
+});
+if (screenVerification.status !== 0) refuse("committed WABA screen failed verification");
+
+const inspectorState = mkdtempSync(join(tmpdir(), "waba-publish-inspect-"));
+let inspection;
+try {
+  inspection = spawnSync("cadence", ["--state-dir", inspectorState, "app", "inspect", bundleDir, "--json"], {
+    encoding: "utf8",
+    timeout: 30_000,
+    maxBuffer: 2 * 1024 * 1024,
+  });
+} finally {
+  rmSync(inspectorState, { recursive: true, force: true });
 }
+if (inspection.status !== 0 && inspection.status !== 3)
+  refuse(`portable inspector failed (exit ${inspection.status ?? "unavailable"})`);
+let check;
+try {
+  check = JSON.parse(inspection.stdout);
+} catch {
+  refuse("portable inspector did not emit JSON");
+}
+if (
+  check?.schema !== 1 ||
+  check.check !== "app-package-inspection/1" ||
+  check.validation !== "package-integrity" ||
+  check.secret_policy !== "no-host-allowlist" ||
+  check.target_compatibility !== null
+)
+  refuse("portable inspector did not emit a package-integrity receipt");
+
+// This is the sole native vocabulary gap in the pinned inspector. Match
+// the complete error so a second screen, workflow, or other content refusal
+// cannot qualify the bundle.
+const hostedScreenGap = /^app is not installable — screens\/waba: screen package 'waba' failed integrity: manifest declaration: unknown variant `whatsapp\.ai_rules\.list`, expected one of `[a-z0-9._-]+`(?:, `[a-z0-9._-]+`)* at line [1-9]\d* column [1-9]\d*$/u;
+const nativePassed = inspection.status === 0 && check.ok === true;
+if (!nativePassed && !(
+  inspection.status === 3 &&
+  check.ok === false &&
+  check.refusal?.code === "app_check_content" &&
+  typeof check.refusal.message === "string" &&
+  hostedScreenGap.test(check.refusal.message)
+))
+  refuse(`portable inspector rejected this bundle (${check.refusal?.code ?? "invalid receipt"})`);
+if (nativePassed && (check.name !== app || check.version !== version))
+  refuse("package inspection identity does not match app.md");
 const digest = check.digest;
 if (typeof digest !== "string" || !/^sha256:[0-9a-f]{64}$/.test(digest))
-  refuse("app check report has no canonical sha256 digest");
+  refuse("package inspection has no canonical sha256 digest");
 if (!Array.isArray(check.files) || check.files.length === 0)
-  refuse("app check report has no bundle inventory");
+  refuse("package inspection has no bundle inventory");
 
 const inventory = new Map();
 for (const entry of check.files) {
   if (!entry || typeof entry !== "object" || Array.isArray(entry))
-    refuse("app check inventory entry is not an object");
+    refuse("package inventory entry is not an object");
   const path = entry.path;
   if (
     typeof path !== "string" ||
@@ -184,24 +210,24 @@ for (const entry of check.files) {
     path.includes("\\") ||
     path.split("/").some((part) => part === "" || part === "." || part === "..")
   )
-    refuse("app check inventory path is not a normalized relative path");
-  if (inventory.has(path)) refuse("app check inventory repeats a path");
+    refuse("package inventory path is not a normalized relative path");
+  if (inventory.has(path)) refuse("package inventory repeats a path");
   if (!Number.isSafeInteger(entry.bytes) || entry.bytes < 0)
-    refuse("app check inventory has no byte count");
+    refuse("package inventory has no byte count");
   inventory.set(path, entry.bytes);
 }
 
 // --- Bundle bytes -------------------------------------------------------------
-const files = bundleFiles(APP_DIR);
+const files = bundleFiles(bundleDir);
 const paths = Object.keys(files).sort();
 if (
   inventory.size !== paths.length ||
   paths.some((path) => !inventory.has(path))
 )
-  refuse("app check inventory does not describe this bundle's files");
+  refuse("package inventory does not describe this bundle's files");
 for (const path of paths) {
   if (inventory.get(path) !== Buffer.byteLength(files[path], "utf8"))
-    refuse(`app check inventory byte count differs for ${path}`);
+    refuse(`package inventory byte count differs for ${path}`);
 }
 
 // The catalogue binds a publication to the exact tag of the version it
@@ -291,9 +317,8 @@ const entry = {
   source: { repo: process.env.GITHUB_REPOSITORY, commit: process.env.GITHUB_SHA, path: APP_DIR },
   artifact: { path: artifact, sha256: uploadSha256 },
   digest,
-  // Deliberately absent: this publisher makes no host-compatibility claim.
-  // A native refusal (including unsupported `app-storage`) is metadata-only;
-  // the catalogue re-verifies the actual bundle before it lists the version.
+  // No host-compatibility claim. The catalogue verifies the actual uploaded
+  // members and their hosted operation/storage contracts before listing.
 };
 
 if (process.env.DRY_RUN === "1") {
