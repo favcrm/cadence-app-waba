@@ -1,9 +1,10 @@
 import { Button, Detail, ErrorNotice, Field, Loading, Select, type DrawerEdit } from "@cadence/screen-ui";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { channel } from "../../bridge/channel";
-import type { DisplayScope } from "../../bridge/scope";
+import { useScope, type DisplayScope } from "../../bridge/scope";
 import { errorText, formatMediaBytes, formatMediaDuration, isPdfMedia, mediaBadge, mediaExtTone, mediaKindLabel, when, type Conversation, type Message, type WorkLink } from "./door";
 import FrameDrawer from "./FrameDrawer";
+import CrmContact from "./CrmContact";
 import {
   addThreadNote,
   dueLabel,
@@ -30,6 +31,7 @@ export interface ContactDrawerProps {
   scope: DisplayScope;
   conversation: Conversation;
   conversationId: string;
+  navigationGuard: () => () => boolean;
   workLink: WorkLink | null;
   title: string;
   subtitle: string;
@@ -53,6 +55,7 @@ export default function ContactDrawer({
   scope,
   conversation,
   conversationId,
+  navigationGuard,
   workLink,
   title,
   subtitle,
@@ -71,6 +74,7 @@ export default function ContactDrawer({
   onOpenLightbox,
   onClose,
 }: ContactDrawerProps) {
+  const snapshot = useScope();
   const ref = workLink?.ref ?? null;
   const inboundVersion = workLink?.inboundVersion ?? 0;
 
@@ -282,6 +286,9 @@ export default function ContactDrawer({
     ...(conversation.status ? [{ key: "channel_status", term: zh ? "頻道狀態" : "Channel status", value: conversation.status }] : []),
     ...(conversation.lastInboundAt ? [{ key: "last_inbound", term: zh ? "最後收到訊息" : "Last inbound", value: when(conversation.lastInboundAt) }] : []),
   ];
+  const showCrm = !group && scope.provider !== "linked" &&
+    new URLSearchParams(window.location.search).get("wa_crm_link") === "1" &&
+    snapshot?.actions.includes("records.show") && snapshot.actions.includes("records.update");
 
   const overviewPanel = <>
     <section className="waba-drawer-sect" aria-labelledby="waba-contact-overview-title">
@@ -294,6 +301,7 @@ export default function ContactDrawer({
         <Loading>{zh ? "正在載入聯絡資料…" : "Loading contact details…"}</Loading>
       )}
     </section>
+    {showCrm && <CrmContact key={`${scope.installId}:${scope.digest}:${conversationId}`} scope={scope} conversationId={conversationId} zh={zh} navigationGuard={navigationGuard} />}
     {workLink && <section className="waba-drawer-sect" aria-labelledby="waba-contact-notes-title">
       <div className="waba-drawer-sect-head">
         <h4 id="waba-contact-notes-title">{zh ? "內部備註" : "Internal notes"}</h4>
@@ -512,7 +520,7 @@ export default function ContactDrawer({
       { id: "media", label: totalMediaCount > 0 ? (zh ? `媒體 (${totalMediaCount})` : `Media (${totalMediaCount})`) : (zh ? "媒體" : "Media"), panel: mediaPanel },
     ]}
     edit={drawerEdit}
-    note={workLink ? (zh ? "主要由助理更新" : "Updated by your assistant") : (zh ? "唯讀檢視" : "Read-only view")}
+    note={workLink ? (zh ? "主要由助理更新" : "Updated by your assistant") : showCrm ? undefined : (zh ? "唯讀檢視" : "Read-only view")}
     secondary={workLink && record !== undefined && !profileError ? (
       <Button size="sm" disabled={busy !== null || addingNote} onClick={startEdit}>{zh ? "手動編輯" : "Edit"}</Button>
     ) : undefined}

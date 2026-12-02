@@ -1,7 +1,7 @@
 import { ApiError } from "@cadence/screen-ui";
 import { acceptComposeState,acceptPush,clearScope } from "./scope";
 
-type Pending = { resolve: (v: unknown) => void; reject: (e: unknown) => void; timer: ReturnType<typeof setTimeout> | undefined; kind: "call" | "slot" };
+type Pending = { resolve: (v: unknown) => void; reject: (e: unknown) => void; timer: ReturnType<typeof setTimeout> | undefined; kind: "call" | "slot"; crm: boolean };
 export type DownloadedWhatsAppMedia = { bytes: ArrayBuffer; mimeType: string; fileName: string | null; sha256: string };
 export type SavedWhatsAppMedia = { saved: true; mimeType: string; fileName: string; sha256: string };
 type MediaPending =
@@ -149,6 +149,7 @@ class Channel {
     this.announceReplyAvailability();
   }
   private pending = new Map<string, Pending>();
+  private expiredCrm = new Set<string>();
   private mediaPending = new Map<string, MediaPending>();
   get hostUx(): boolean { return this.uxSupported && !this.retired; }
   getDrafts = (): Record<string, string> => (this.retired ? EMPTY_DRAFTS : this.drafts);
@@ -277,12 +278,19 @@ class Channel {
     if (!this.port || this.retired) return Promise.reject(new ApiError("WhatsApp bridge is unavailable", 503));
     if (this.pending.size >= 8) return Promise.reject(new ApiError("WhatsApp bridge is busy; wait for the current request", 429));
     const id = `waba-${++this.serial}`;
+    const crm = kind === "call" && (verb === "records.show" || verb === "records.update") && object(args.waba_crm);
     return new Promise((resolve, reject) => {
       // No automatic retries: a timed-out send may have executed. A slot waits
       // for a person's tap, so only the host's own card expiry ends it; a timer
       // here would drop the effect id before a late tap is answered.
-      const timer = kind === "slot" ? undefined : setTimeout(() => this.retire(new ApiError("WhatsApp request did not answer. Read its status before doing anything else.", TIMEOUT_STATUS)), 65000);
-      this.pending.set(id, { resolve, reject, timer, kind });
+      const timer = kind === "slot" ? undefined : setTimeout(() => {
+        const error = new ApiError("WhatsApp request did not answer. Read its status before doing anything else.", TIMEOUT_STATUS);
+        if (!crm) { this.retire(error); return; }
+        this.pending.delete(id);
+        this.expiredCrm.add(id);
+        reject(error);
+      }, 65000);
+      this.pending.set(id, { resolve, reject, timer, kind, crm });
       this.port!.postMessage({ v: 2, op: kind, id, verb, args, ...(kind === "slot" ? { anchor: "footer" } : {}) });
     });
   }
@@ -424,6 +432,7 @@ class Channel {
     if (data.op !== "reply" && data.op !== "slot-state") throw invalid();
     if (bytes(data) > 1049600 || typeof data.id !== "string") throw invalid();
     const p = this.pending.get(data.id);
+    if (!p && data.op === "reply" && this.expiredCrm.delete(data.id)) return;
     if (!p || (data.op === "reply" ? p.kind !== "call" : p.kind !== "slot")) throw invalid();
     if (data.op === "reply") {
       if (data.ok === true && exact(data, ["v", "op", "id", "ok", "data"]) && "data" in data) {
@@ -448,8 +457,8 @@ class Channel {
   }
   private fail(id: string, error: ApiError): void {
     const p = this.pending.get(id)!; clearTimeout(p.timer); this.pending.delete(id);
-    if ([401, 403].includes(error.status)) { p.reject(error); this.retire(error); }
-    else p.reject(error);
+    p.reject(error);
+    if ([401, 403].includes(error.status)) this.retire(error);
   }
   retire(error: ApiError): void {
     if (this.retired) return;
@@ -461,6 +470,7 @@ class Channel {
     this.port?.close(); this.port = null;
     for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(error); }
     this.pending.clear();
+    this.expiredCrm.clear();
     for (const m of this.mediaPending.values()) { clearTimeout(m.timer); m.reject(error); }
     this.mediaPending.clear();
     clearScope(error.message);
