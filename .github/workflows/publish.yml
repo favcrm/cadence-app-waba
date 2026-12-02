@@ -5,9 +5,9 @@
 # and lists that exact version as `published`. This workflow is never triggered
 # from an agent session: tagging a release is an operator action.
 #
-# `waba` requires `app-storage: [1]`, so native `cadence app check` exits 3
-# for that hosted-only contract while still emitting canonical digest + file
-# inventory. Any other content refusal fails the workflow.
+# The native checker may refuse the hosted-only app-storage and
+# waba-crm-linkage contracts while still emitting canonical metadata.
+# Any other content refusal fails the workflow.
 name: publish
 
 on:
@@ -78,7 +78,7 @@ jobs:
           fi
           python3 .github/scripts/assert-app-check.py /tmp/app-check.json
           if [ "$status" -eq 3 ]; then
-            echo "Native content admission refused only for hosted-only app-storage; digest/inventory alone prove neither safety nor compatibility. The publisher independently scans the exact uploaded members." >> "$GITHUB_STEP_SUMMARY"
+            echo "Native admission refused only for required hosted WABA contracts; digest/inventory prove neither safety nor compatibility. The publisher independently scans the exact uploaded members." >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Publish the release to the catalogue directory

@@ -15,8 +15,7 @@ listing:
     name: Cadence
   about: WhatsApp Business connects a FavCRM WhatsApp number to Cadence. A separate linked-device connection is available for disposable-account testing only. Read conversations and approve the exact recipient and text before sending. Templates, broadcasts and the AI agent use the official connection.
   can:
-    - Show WhatsApp conversations and messages in one inbox
-    - Link an Official Inbox conversation to an existing CRM customer and view their tags
+    - Read the Official Inbox, link an existing CRM customer, and view their tags
     - Draft a reply with the assistant, then send only the text you approve
     - Take a conversation over from the AI and hand it back
     - Send approved templates, also when the 24-hour window is closed
