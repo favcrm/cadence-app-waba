@@ -9,9 +9,9 @@ type Bag = Record<string, unknown>;
  *  of them. */
 export interface CallArgs {
   "records.list": { table: "inbox_work" | "inbox_notes"; filters: { field: string; op: "eq" | "in" | "lte" | "gte" | "contains"; value: string | string[] }[]; limit?: number; cursor?: string; order_by?: { field: string; direction?: "asc" | "desc" } };
-  "records.show": { record_id: string; table?: "inbox_work" | "inbox_notes" };
+  "records.show": { record_id: string; table?: "inbox_work" | "inbox_notes" } | { waba_crm: { action: "show"; conversation_id: string } | { action: "open"; conversation_id: string; expected_revision: string } | { action: "find"; conversation_id: string; query: string } | { action: "navigate"; navigation_receipt: string } };
   "records.create": { record_id: string; profile: { provider: "official" | "linked"; reply_mode: "copilot" | "human-only" }; table?: never } | { record_id: string; table: "inbox_work"; profile: { inbox_scope: string; thread_ref: string; display_name: string | null; state: "needs_reply" | "waiting" | "done"; follow_up_on: string | null; seen_inbound: number } } | { record_id: string; table: "inbox_notes"; profile: { thread_ref: string; body: string; noted_at: number } };
-  "records.update": (Exclude<CallArgs["records.create"], { table: "inbox_notes" }>) & { expected_revision: number };
+  "records.update": ((Exclude<CallArgs["records.create"], { table: "inbox_notes" }>) & { expected_revision: number }) | { waba_crm: { action: "link"; conversation_id: string; customer_id: string; expected_revision: null } | { action: "unlink"; conversation_id: string; expected_revision: string } };
   "whatsapp.status": Bag;
   "whatsapp.connect_session": Bag;
   "whatsapp.conversations.list": { cursor?: string; limit?: number };
@@ -71,8 +71,8 @@ export interface SlotArgs {
 // A closed field allowlist is checked again at runtime before serialization.
 export const CALL_FIELDS: Record<keyof CallArgs, readonly string[]> = {
   "records.list": ["table", "filters", "limit", "cursor", "order_by"],
-  "records.show": ["record_id", "table"], "records.create": ["record_id", "profile", "table"],
-  "records.update": ["record_id", "profile", "expected_revision", "table"],
+  "records.show": ["record_id", "table", "waba_crm"], "records.create": ["record_id", "profile", "table"],
+  "records.update": ["record_id", "profile", "expected_revision", "table", "waba_crm"],
   "whatsapp.status": [], "whatsapp.connect_session": [],
   "whatsapp.conversations.list": ["cursor", "limit"], "whatsapp.conversations.show": ["conversation_id"],
   "whatsapp.messages": ["conversation_id", "cursor", "limit"],
@@ -112,6 +112,22 @@ export function cleanArgs(verb: string, args: Bag, slot: boolean): Bag {
   const fields = (slot ? SLOT_FIELDS : CALL_FIELDS)[verb as never] as readonly string[] | undefined;
   if (!fields || !args || typeof args !== "object" || Array.isArray(args)) throw new ApiError("Unlisted WhatsApp operation", 400);
   for (const key of Object.keys(args)) if (!fields.includes(key)) throw new ApiError(`Refused WhatsApp field: ${key}`, 400);
+  if ("waba_crm" in args) {
+    const value = args.waba_crm;
+    if (slot || !value || typeof value !== "object" || Array.isArray(value) || Object.keys(args).length !== 1) throw new ApiError("Invalid CRM request", 400);
+    const crm = value as Bag;
+    const fieldsByAction: Record<string, string[]> = verb === "records.show"
+      ? { show: ["action", "conversation_id"], find: ["action", "conversation_id", "query"], open: ["action", "conversation_id", "expected_revision"], navigate: ["action", "navigation_receipt"] }
+      : verb === "records.update"
+        ? { link: ["action", "conversation_id", "customer_id", "expected_revision"], unlink: ["action", "conversation_id", "expected_revision"] }
+        : {};
+    const allowed = typeof crm.action === "string" ? fieldsByAction[crm.action] : undefined;
+    if (!allowed || Object.keys(crm).length !== allowed.length || !allowed.every(key => Object.hasOwn(crm, key)) ||
+        (crm.action === "navigate" ? (typeof crm.navigation_receipt !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(crm.navigation_receipt)) : (typeof crm.conversation_id !== "string" || !crm.conversation_id)) ||
+        (crm.action === "find" && (typeof crm.query !== "string" || crm.query.length < 2 || crm.query.length > 120)) ||
+        (crm.action === "link" && (typeof crm.customer_id !== "string" || !crm.customer_id || crm.expected_revision !== null)) ||
+        ((crm.action === "open" || crm.action === "unlink") && (typeof crm.expected_revision !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(crm.expected_revision)))) throw new ApiError("Invalid CRM request", 400);
+  }
   const value = Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined));
   // The host's per-operation budgets (`recordArgsLimit`).
   const cap = verb === "whatsapp.broadcast.draft" ? 196608 : ["whatsapp.reply.prepare", "whatsapp.reply.send", "whatsapp.template.prepare", "whatsapp.template.send"].includes(verb) ? 49152 : 16384;

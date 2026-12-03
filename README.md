@@ -39,6 +39,7 @@ built on the host's pinned screen-ui SDK.
 - **First-contact E.164 & approval UX docs (`0.5.2`).** Updates `app/skills/whatsapp-ops/SKILL.md` to document E.164 `recipient_phone` first-contact staging (`linked` HITL vs `official` template-only), direct `approval_url` (`/?action=<actionId>`) deep-linking, and `effect_id` status readback (`AOS-774`).
 - **Clean 2-line Inbox & `Tab` ghost AI Draft (`0.5.3`).** Streamlines contact list rows to 2 lines with outbound delivery ticks and clean media previews, consolidates queue filters into `All`/`Unread` + `Filter` popover, moves takeover and assistant controls into the header `⋯` menu, keeps `ContactDrawer` closed by default, and renders `AI Draft` as an inline `Tab`-to-apply ghost-text placeholder inside the composer (`WABA-12`).
 - **Business-ready `whatsapp-ops` playbook (`0.5.7`).** Aligns `app/skills/whatsapp-ops/SKILL.md` with live `waba` storage/tool contracts (`active_provider`, `reply_mode`, `read_only`, `inbox_work` `"needs_reply"|"waiting"|"done"` states, `reply_to_message_id`, `whatsapp.broadcasts.list`), removes hardcoded realistic phone numbers, and adds practical business triage, language/factual grounding, group hygiene (`@g.us`), inbound media, and 24-hour window guidance.
+- **CRM customer links (`0.5.12`).** Workspace owners can link an existing customer from Official Inbox Contact details, see read-only CRM tags, and open Customer 360. Requires a compatible host and workspace CRM; it does not change the approval or sending flow.
 
 Plan: cadence CAD-1465 (`cad1465-waba-plan-20261018.md`).
 

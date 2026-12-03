@@ -1,12 +1,12 @@
 ---
 app: waba
 title: WhatsApp Business
-version: '0.5.11'
+version: '0.5.12'
 summary: Use the official WhatsApp Business connection or a test-only linked device for the inbox and owner-approved replies. The app holds no credentials.
 needs:
   connections: []
   requires:
-    contracts: {app-screens: [1], screen-records: [1], screen-startup: [1], app-storage: [1]}
+    contracts: {app-screens: [1], screen-records: [1], screen-startup: [1], app-storage: [1], waba-crm-linkage: [1]}
 listing:
   tagline: Answer WhatsApp Business chats with AI drafts you approve
   category: customers
@@ -15,7 +15,7 @@ listing:
     name: Cadence
   about: WhatsApp Business connects a FavCRM WhatsApp number to Cadence. A separate linked-device connection is available for disposable-account testing only. Read conversations and approve the exact recipient and text before sending. Templates, broadcasts and the AI agent use the official connection.
   can:
-    - Show WhatsApp conversations and messages in one inbox
+    - Read the Official Inbox, link an existing CRM customer, and view their tags
     - Draft a reply with the assistant, then send only the text you approve
     - Take a conversation over from the AI and hand it back
     - Send approved templates, also when the 24-hour window is closed
@@ -23,6 +23,7 @@ listing:
   data:
     stores:
       - Assistant reply drafts, the selected inbox provider and the AI reply mode
+      - Explicit links between Official Inbox conversations and CRM customers; CRM remains the source of customer tags
       - Official data stays in FavCRM; linked-device message contents and identifiers are encrypted
       - Linked-inbox names, statuses, follow-up dates and internal notes are visible only to workspace owners
       - Linked-device activity timestamps are indexed locally in plaintext
@@ -84,6 +85,10 @@ agents can open WhatsApp threads live on Cadence Canvas via `canvas_open`:
   cannot be sent. A linked-device reply is accepted only when the exact
   WhatsApp server ACK is recorded; acceptance does not confirm delivery.
   Never retry an uncertain send automatically.
+  With a compatible workspace CRM, owners can link or unlink an existing
+  customer from **Contact details → CRM customer**, see their CRM tags,
+  and open **Customer 360**. Linking does not match by phone, change CRM
+  records, or send a message.
   On a compatible host, linked-device threads support viewing full inbound
   images, playing voice notes/audio and video inline, saving inbound documents
   and media, and attaching media from the board reply composer.

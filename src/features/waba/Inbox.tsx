@@ -279,14 +279,18 @@ export default function Inbox({ scope, canReply, canTemplate, assist, handoff, r
   const openingRequest = useRef(0);
   const [newMessage, setNewMessage] = useState(false);
   const selected = routed ?? local;
+  const selectedRef = useRef(selected);
+  const navigationTarget = useRef(selected);
+  if (selectedRef.current !== selected) {
+    selectedRef.current = selected;
+    navigationTarget.current = selected;
+  }
   const drafts = useSyncExternalStore(channel.subscribeDrafts, channel.getDrafts);
   const manuallyMarkedUnread = useRef<Map<string, string | null>>(new Map());
   const threadAtBottom = useRef(true);
   const [openedUnread, setOpenedUnread] = useState<{ id: string; count: number }>({ id: "", count: 0 });
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
-  const selectedRef = useRef(selected);
-  selectedRef.current = selected;
   const openRow = useRef<HTMLElement | null>(null);
   const focusThread = useRef(false);
   const thread = useRef<HTMLDivElement>(null);
@@ -445,6 +449,7 @@ export default function Inbox({ scope, canReply, canTemplate, assist, handoff, r
     if (channel.hostUx) channel.setThreadUnread(conversationId, provider, true);
   }, [provider]);
   const select = useCallback((id: string | null, observed: Conversation | null = null) => {
+    navigationTarget.current = id;
     openingRequest.current++;
     setOpening(false); setOpenError(false); setResolved(observed);
     setNewMessage(false);
@@ -776,7 +781,7 @@ export default function Inbox({ scope, canReply, canTemplate, assist, handoff, r
     </div>
     <div ref={thread} className="waba-thread">
       {newMessage ? <NewLinkedReply scope={scope} dirty={replyDirty} onDirtyChange={onDirtyChange} onBack={() => select(null)} onChanged={() => { void page(null, true); }} />
-        : selected ? <Thread key={selected} scope={scope} id={selected} initial={resolved} preview={selectedRow} initialUnread={openedUnread.id === selected ? openedUnread.count : 0} inboxScope={inboxScope} work={work} onWork={remember} onMarkUnread={markUnread} onAutoClearUnread={id => { if (!manuallyMarkedUnread.current.has(id)) clearUnread(id, false); }} onAtBottomChange={atBottom => { threadAtBottom.current = atBottom; }} canReply={canReply} canTemplate={canTemplate} assist={assist} handoff={handoff} aiControl={aiControl} focusedMode={isFocusedMode} onRecipient={onRecipient} onDirtyChange={onDirtyChange} onBack={() => select(null)} replyDirty={replyDirty} />
+        : selected ? <Thread key={selected} scope={scope} id={selected} initial={resolved} preview={selectedRow} initialUnread={openedUnread.id === selected ? openedUnread.count : 0} inboxScope={inboxScope} work={work} onWork={remember} onMarkUnread={markUnread} onAutoClearUnread={id => { if (!manuallyMarkedUnread.current.has(id)) clearUnread(id, false); }} onAtBottomChange={atBottom => { threadAtBottom.current = atBottom; }} canReply={canReply} canTemplate={canTemplate} assist={assist} handoff={handoff} aiControl={aiControl} focusedMode={isFocusedMode} onRecipient={onRecipient} onDirtyChange={onDirtyChange} onBack={() => select(null)} replyDirty={replyDirty} navigationGuard={() => { const epoch = openingRequest.current; return () => openingRequest.current === epoch && selectedRef.current === selected && navigationTarget.current === selected; }} />
         : <div className="waba-thread-empty">
             <p><strong>{zh ? "選擇對話" : "Select a conversation"}</strong></p>
             <p className="waba-muted">{zh ? "打開對話以查看記錄及回覆。" : "Open a conversation to read and reply."}</p>
@@ -835,11 +840,11 @@ function ThreadSkeleton({ zh }: { zh: boolean }) {
   </div>;
 }
 
-function Thread({ scope, id, initial, preview, initialUnread, inboxScope, work, onWork, onMarkUnread, onAutoClearUnread, onAtBottomChange, canReply, canTemplate, assist, handoff, aiControl, focusedMode = false, onRecipient, onDirtyChange, onBack, replyDirty }: {
+function Thread({ scope, id, initial, preview, initialUnread, inboxScope, work, onWork, onMarkUnread, onAutoClearUnread, onAtBottomChange, canReply, canTemplate, assist, handoff, aiControl, focusedMode = false, onRecipient, onDirtyChange, onBack, replyDirty, navigationGuard }: {
   scope: DisplayScope; id: string; initial: Conversation | null; preview: ConversationRow | null; initialUnread: number; inboxScope: string | null; work: WorkIndex; onWork: (record: ThreadWork) => void;
   onMarkUnread: (conversationId: string) => void; onAutoClearUnread: (conversationId: string) => void; onAtBottomChange: (atBottom: boolean) => void;
   canReply: boolean; canTemplate: boolean; assist: Assist; handoff: Handoff; aiControl?: InboxAiControl; focusedMode?: boolean; onRecipient: (r: Recipient) => void;
-  onDirtyChange: (dirty: boolean) => void; onBack: () => void; replyDirty: boolean;
+  onDirtyChange: (dirty: boolean) => void; onBack: () => void; replyDirty: boolean; navigationGuard: () => () => boolean;
 }) {
   const zh = useScope()?.presentationLocale === "zh-TW";
   const unavailablePreview = zh ? "無法顯示預覽" : "Preview unavailable";
@@ -877,6 +882,7 @@ function Thread({ scope, id, initial, preview, initialUnread, inboxScope, work, 
   const timelineScroll = useRef({ width: 0, height: 0, top: 0 });
   const [showLatest, setShowLatest] = useState(false);
   const [details, setDetails] = useState(false);
+  const detailsEpoch = useRef(0);
   const replyEdited = useRef(false), workEdited = useRef(false);
   const onReplyDirty = useCallback((dirty: boolean) => {
     replyEdited.current = dirty;
@@ -1005,6 +1011,7 @@ function Thread({ scope, id, initial, preview, initialUnread, inboxScope, work, 
     onAutoClearUnread(id);
   }
   function closeDetails() {
+    detailsEpoch.current++;
     setDetails(false);
   }
   useLayoutEffect(() => {
@@ -1814,6 +1821,7 @@ function Thread({ scope, id, initial, preview, initialUnread, inboxScope, work, 
       scope={scope}
       conversation={c}
       conversationId={id}
+      navigationGuard={() => { const epoch = detailsEpoch.current; const selectionCurrent = navigationGuard(); return () => detailsEpoch.current === epoch && selectionCurrent(); }}
       workLink={workLink}
       title={title}
       subtitle={subtitle}
