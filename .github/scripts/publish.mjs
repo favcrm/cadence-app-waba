@@ -27,6 +27,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:f
 import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { parse as parseYaml, parseDocument } from "yaml";
+import approvedOperations from "./waba-publish-operations.json" with { type: "json" };
 
 const ROOT = resolve(import.meta.dirname, "../..");
 const APP_DIR = "app";
@@ -124,7 +125,7 @@ const manifest = manifestDocument(
 if (!manifest || typeof manifest !== "object" || Array.isArray(manifest))
   refuse("app.md frontmatter must be a YAML mapping");
 const app = identityText(manifest.app, "app", 32);
-if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(app)) refuse("app.md app is not an app id");
+if (app !== "waba") refuse("this publisher requires app.md to name waba");
 const title = identityText(manifest.title, "title", 120);
 const version = identityText(manifest.version, "version", 40);
 if (!/^\d+\.\d+\.\d+$/.test(version)) refuse("app.md version must be X.Y.Z");
@@ -148,6 +149,14 @@ const screenVerification = spawnSync(process.execPath, ["scripts/verify_screen.m
   timeout: 30_000,
 });
 if (screenVerification.status !== 0) refuse("committed WABA screen failed verification");
+// The source-derived inventory is not approval to broaden this app's
+// authority. Check every declared verb against the reviewed WABA ceiling,
+// including those after the first enum error the native inspector can see.
+const admittedOperations = new Set(approvedOperations);
+const { operations } = JSON.parse(readFileSync(join(bundleDir, "screens/waba/screens.json"), "utf8"));
+for (const operation of operations) {
+  if (!admittedOperations.has(operation)) refuse(`unreviewed WABA screen operation: ${operation}`);
+}
 
 const inspectorState = mkdtempSync(join(tmpdir(), "waba-publish-inspect-"));
 let inspection;
