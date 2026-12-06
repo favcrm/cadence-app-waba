@@ -1449,6 +1449,16 @@ function Thread({ scope, id, initial, preview, initialUnread, inboxScope, work, 
     if (foregroundMessages.current) return;
     void read(cursor);
   };
+  const threadAi = aiControl
+    ? resolveEffectiveChatMode({
+        conversationId: id,
+        handoffAt: c?.handoffAt ?? null,
+        state: aiControl.state,
+        fallbackCopilotMode: aiControl.fallbackCopilotMode,
+        zh,
+      })
+    : null;
+  const isKnowledgeGapPause = threadAi?.source === "paused" && threadAi.pause?.reason === "knowledge_gap";
   return <article className="waba-conversation" aria-labelledby="waba-thread-title" onKeyDown={e => {
     if (e.key === "Escape" && !e.defaultPrevented && lightboxId !== null) {
       e.preventDefault();
@@ -1503,17 +1513,13 @@ function Thread({ scope, id, initial, preview, initialUnread, inboxScope, work, 
         </div>;
       })()}
       <div className="waba-thread-head-actions">
-        {aiControl && (() => {
-          const eff = resolveEffectiveChatMode({
-            conversationId: id,
-            handoffAt: c?.handoffAt ?? null,
-            state: aiControl.state,
-            fallbackCopilotMode: aiControl.fallbackCopilotMode,
-            zh,
-          });
+        {aiControl && threadAi && (() => {
+          const eff = threadAi;
           const effInfo = modeMeta(eff.mode, zh);
           const pillLabel = eff.source === "paused" && eff.remainingMinutes
-            ? (zh ? `暫停 ${eff.remainingMinutes}m` : `Paused ${eff.remainingMinutes}m`)
+            ? isKnowledgeGapPause
+              ? (zh ? `待補充知識 ${eff.remainingMinutes}m` : `Knowledge gap ${eff.remainingMinutes}m`)
+              : (zh ? `暫停 ${eff.remainingMinutes}m` : `Paused ${eff.remainingMinutes}m`)
             : eff.source === "handoff"
               ? (zh ? "人工接手" : "Takeover")
               : `${zh ? "AI" : "AI"} · ${effInfo.shortLabel}`;
@@ -1676,6 +1682,46 @@ function Thread({ scope, id, initial, preview, initialUnread, inboxScope, work, 
     </div>}
     <div className="waba-conversation-body">
       <div className="waba-thread-main" ref={messagePane}>
+        {isKnowledgeGapPause && threadAi && (
+          <div className="waba-ai-gap-banner" role="status">
+            <div className="waba-ai-gap-text">
+              <strong>{zh ? "AI 因缺少知識庫答案已暫停自動回覆" : "AI paused — waiting for verified answer"}</strong>
+              <span>
+                {zh
+                  ? "此對話遇到知識庫未涵蓋的問題，請人工回覆或在助理中更新 FAQ 後恢復 AI。"
+                  : "An inbound question was outside grounded knowledge. Answer the customer or teach the FAQ in chat, then resume AI."}
+              </span>
+            </div>
+            <div className="waba-ai-gap-actions">
+              {assist.open && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    void serviceCall(scope, "chat.whatsapp.open", { conversation_id: id }).catch(() => undefined);
+                  }}
+                >
+                  {zh ? "在助理中教導 FAQ" : "Teach in assistant"}
+                </Button>
+              )}
+              {aiControl?.canPause && (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={aiControl.busy}
+                  onClick={() => {
+                    setAiPopError(null);
+                    void aiControl.onPauseChat(id, "resume").catch(e => {
+                      setAiPopError(e instanceof Error ? e.message : (zh ? "恢復失敗。" : "Resume failed."));
+                    });
+                  }}
+                >
+                  {zh ? "恢復 AI" : "Resume AI"}
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
         {replyAvailability === "blocked" && <div className="waba-reply-availability" role="status">
           <Notice state="blocked">
             {zh ? "此對話暫時無法回覆，你仍可查看訊息。" : "Replies are unavailable for this chat. You can still read messages."}

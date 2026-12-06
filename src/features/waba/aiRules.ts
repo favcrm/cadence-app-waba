@@ -250,7 +250,9 @@ export function resolveEffectiveChatMode(input: {
     return {
       mode: "off",
       source: "paused",
-      sourceLabel: pause.reason === "human_reply"
+      sourceLabel: pause.reason === "knowledge_gap"
+        ? (zh ? `缺少知識庫內容 · 已暫停 (${mins} 分鐘)` : `Waiting for human answer (knowledge gap · ${mins}m)`)
+        : pause.reason === "human_reply"
         ? (zh ? `人工回覆後暫停 ${mins} 分鐘` : `Paused ${mins}m after human reply`)
         : (zh ? `已暫停 ${mins} 分鐘` : `Paused for ${mins}m`),
       rule: null,
