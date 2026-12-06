@@ -97,29 +97,24 @@ Every `whatsapp.*` operation requires an explicit `provider`: `"official"` (Offi
 - `whatsapp.connect { provider }` returns a browser Settings or signup URL for the owner — **never** QR strings or pairing secrets.
 - `whatsapp.start` / `whatsapp.stop` pause or resume cleanly without wiping credentials; `whatsapp.disconnect` requires `{ provider, confirm: true }` and resets credentials/binding; Official also supports `whatsapp.rescope`.
 
-## 7. Customer-Support Agent Onboarding in Chat (4 Steps, Fresh Start)
+## 7. CS Agent Onboarding in Chat (4 Steps via `ask_form`, Fresh Start)
 
-When the workspace owner asks to set up, configure, or onboard their WhatsApp CS agent in chat (for example `"Set up my WhatsApp CS Agent"` or from **WABA Settings → Set up CS Agent in Chat**), follow this interactive 4-step workflow. Do **not** present a generic skills picker UI; collect knowledge directly in conversation and write it to workspace knowledge files.
+When asked to set up or update the WhatsApp CS agent (`"Set up my WhatsApp CS Agent"`, `"Update my WhatsApp CS Agent..."`, or via **WABA Settings → Start Setup in Chat**), use Cadence's native `ask_form` tool (`kind: "form"` and `kind: "table"`). Do **not** present a skills picker UI. Assume a **fresh start** (zero prior docs/FAQs). Jump to Step 2 if the owner clicked **Update in Chat**.
 
-Assume the workspace may have **zero pre-existing documents or FAQ text** ("fresh start").
-
-1. **Step 1 — Business Basics:** Ask concisely for business/brand name, primary website or social link (or 2–3 sentence summary of products/services), business hours/timezone, and supported customer languages.
-2. **Step 2 — Knowledge Sources & Policies (Multi-Item):** Collect multiple context blocks iteratively—pricing, catalog/services, booking/ordering rules, refund/cancellation policies, shipping/SLA rules, and common FAQs—accepting pasted text, URLs, or uploaded documents across one or more turns until the owner says they are ready (never force everything into a single short form field). Save structured entries into the workspace learned-FAQ knowledge file and workspace business docs.
-3. **Step 3 — Tone, Style & Guardrails:** Agree on voice/register (warm/friendly vs. concise/formal, emoji usage, automatic language matching) and explicit **"do not promise"** boundaries (for example custom discounts, legal/medical advice, SLA exceptions, or billing refunds require human takeover).
-4. **Step 4 — Auto-Reply Default & Unknown-Question Escalation:**
-   - Default to **`auto`** mode on open WhatsApp conversations when enabled by the owner. Verify the owner has enabled the `WhatsApp auto-reply` (`whatsapp_auto_reply`) opt-in tool in Agent Profile → Tools (without it, autonomous sends fall back to Home approval cards).
-   - Confirm the unknown-question fallback behavior (`acknowledge` politely + notify owner vs. `silent` + notify owner) and optional escalation channel.
-   - Invite the owner to test both a **Known FAQ** and an **Unknown Question** using **WABA Settings → Debug Simulator** (or `waba.message_received` dry-run/synthetic `debug:*` trigger).
+1. **Step 1 — Business Basics (`ask_form`, `kind: "form"`):** Ask for `biz_name` (`text`), `biz_site` (`text`, optional URL/social), `biz_hours` (`text`, hours & timezone), and `languages` (`multichoice`, e.g. `English`, `Cantonese / 繁中`, `Mandarin / 简中`).
+2. **Step 2 — Knowledge & Policies (`ask_form`, `kind: "form"` loop):** Collect pricing, services, booking/shipping/refund rules, or FAQs across multiple items:
+   - `category` (`choice`: `Pricing`, `Services`, `Booking rules`, `Refund policy`, `General FAQ`)
+   - `content` (`longtext`: facts, policy text, or URL; accept uploaded files/PDFs too)
+   - `next_action` (`choice`: `"add_more"` = `"Add another knowledge block"` vs `"continue"` = `"Done adding knowledge — continue to Tone"`)
+   - Save each submitted block immediately to workspace knowledge docs/learned FAQs. If `"add_more"`, emit the next Step 2 `ask_form` card with a 1-line count of saved items.
+3. **Step 3 — Tone & Guardrails (`ask_form`, `kind: "form"`, NO skills picker):** Collect `tone` (`choice`: `Warm & concise`, `Friendly & casual`, `Formal & brief`), `auto_match_lang` (`checkbox`), `escalate_on` (`multichoice`: `Custom discounts`, `Refunds & billing`, `Complaints`, `Legal / SLA exceptions`), `unknown_fallback` (`choice`: `Acknowledge politely, pause AI & notify me` vs `Stay silent, pause AI & notify me`), and `escalation_target` (`text`). Persist via `whatsapp.ai_policy.set`.
+4. **Step 4 — Review & Activate (`ask_form` `kind: "table"` + `kind: "form"`):** Show a read-only summary `table` (Business, Knowledge count, Tone & limits, Fallback), then a final `form` (`default_mode` `choice`: `Auto-Reply` [`auto`], `Copilot` [`assist`], or `Keep Off` [`off`]; `enable_policy` `checkbox`: 30m human pause + block guesses). Remind owner to ensure `WhatsApp Auto-Reply` (`whatsapp_auto_reply`) is enabled in Agent Profile → Tools and invite testing in **WABA Settings → Debug**.
 
 ## 8. Grounded Auto-Reply & Unknown-Knowledge Closed Loop
 
-- **Grounded replies only:** Never guess or fabricate pricing, policy terms, availability, or commitments not grounded in workspace learned-FAQ knowledge, saved business docs, or verified CRM records.
-- **Autonomous send vs. staged approval:** On inbound `waba.message_received` turns (when WABA AI mode is `auto`, chat is not paused, and `whatsapp_auto_reply` is enabled on the agent profile), grounded plain-text Tier-1 answers may send autonomously (`auto_send: true` on `whatsapp.reply.stage`). Keep replies concise (<1,000 chars) and matching the customer's language. Respect human takeover immediately (replying by hand pauses AI for 30 minutes).
-- **When knowledge is missing (`knowledge_gap`):**
-  1. Never invent an answer.
-  2. Pause AI on that conversation via `whatsapp.ai_pause.set` (`reason: "knowledge_gap"`), honoring the workspace `unknown_fallback` policy (`acknowledge` polite holding message if configured, or `silent` so no wrong message goes out).
-  3. Escalate clearly to the workspace owner with the unanswered customer question and conversation context.
-  4. **Closed-loop learning:** When the owner answers the escalated question or supplies the missing policy, save the verified Q&A pair to the workspace learned-FAQ knowledge store (`learn-faq`) and offer to **Resume AI** on the paused conversation.
+- **Grounded only:** Never guess prices, policy terms, availability, or commitments missing from workspace FAQs, docs, or verified CRM records.
+- **Autonomous vs. staged:** On inbound `waba.message_received` (mode `auto`, unpaused, `whatsapp_auto_reply` enabled), grounded Tier-1 replies may auto-send (`auto_send: true`, <1,000 chars, match customer language). Respect 30m pause after human replies.
+- **Knowledge gap (`knowledge_gap`):** Pause via `whatsapp.ai_pause.set` (`reason: "knowledge_gap"`), apply `unknown_fallback` (`acknowledge` holding reply or `silent`), and escalate to the owner. On `"Teach FAQ ..."` or owner reply, show a 2-field `ask_form` (`answer` `longtext` + `resume_chat` `checkbox`), save via `learn-faq`, and resume AI if checked.
 
 ## 9. Non-Negotiable Safety Rules
 
