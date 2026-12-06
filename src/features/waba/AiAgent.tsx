@@ -275,11 +275,20 @@ export default function AiAgent({
                 <li key={pause.conversationId} className="waba-ai-row">
                   <div className="waba-ai-row-meta">
                     <strong>{pause.conversationId}</strong>
-                    <small className="waba-muted">{zh ? `剩餘約 ${mins} 分鐘 (${pause.reason})` : `~${mins}m left (${pause.reason})`}</small>
+                    <small className="waba-muted">
+                      {pause.reason === "knowledge_gap"
+                        ? (zh ? `待補充知識 · 剩餘約 ${mins} 分鐘` : `Knowledge gap · ~${mins}m left`)
+                        : (zh ? `剩餘約 ${mins} 分鐘 (${pause.reason})` : `~${mins}m left (${pause.reason})`)}
+                    </small>
                   </div>
-                  {onResumePause && (
-                    <Button size="sm" variant="ghost" disabled={aiBusy} onClick={() => { void onResumePause(pause.conversationId); }}>{zh ? "恢復 AI" : "Resume"}</Button>
-                  )}
+                  <div className="waba-ai-row-actions">
+                    {pause.reason === "knowledge_gap" && (
+                      <span className="waba-ai-badge" data-tone="warn">{zh ? "待補充知識" : "Knowledge gap"}</span>
+                    )}
+                    {onResumePause && (
+                      <Button size="sm" variant="ghost" disabled={aiBusy} onClick={() => { void onResumePause(pause.conversationId); }}>{zh ? "恢復 AI" : "Resume"}</Button>
+                    )}
+                  </div>
                 </li>
               );
             })}

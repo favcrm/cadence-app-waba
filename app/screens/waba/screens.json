@@ -16,18 +16,18 @@
     {
       "name": "client.js",
       "media_type": "text/javascript",
-      "size": 241180,
-      "sha256": "sha256:93598982e45375097dbc307dad4b84d67266644bf0f36be8ee7a6295fe8964d4"
+      "size": 242781,
+      "sha256": "sha256:9d2b8f8b6c427b5bd8804dd3be37145856286f60dc38756d27ac21ae44a18592"
     },
     {
       "name": "waba.css",
       "media_type": "text/css",
-      "size": 71890,
-      "sha256": "sha256:b7e90e367cebd09378a207ee33e6e976a28fdae8e3cd04c72b76fac57d348cf1"
+      "size": 72429,
+      "sha256": "sha256:f895feef15f8606b9420cea338406f9c8b3d96493ccd265588b698f286e37de1"
     }
   ],
   "provenance": {
-    "source_digest": "sha256:0f227112df6f9c659b9632d0694572b6205035baa4c8c588a6b304a427aa8874",
+    "source_digest": "sha256:96ac14625002da2507962b91f58d01f4275bee3523c444fcb9d81862e8b2eaf9",
     "sdk_digest": "sha256:fd65c974511e63b3996e9fa7e438fb4e39df5f508d11636116ef150fcc123e35",
     "toolchain_digest": "sha256:e21cfc8222db408abe6ba5a482520639d9cf4b96481c19aff4b4246af8a65e42"
   },
