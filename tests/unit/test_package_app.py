@@ -866,6 +866,28 @@ class SkillsPackagingTests(unittest.TestCase):
         ):
             self.assertIn(required, skill)
 
+    def test_waba_skill_unified_bot_creator_onboarding(self):
+        skill = (REPO / "app" / "skills" / "whatsapp-ops" / "SKILL.md").read_text(encoding="utf-8")
+        for required in (
+            'wiki_read("global/company.md")',
+            "whatsapp.ai_policy.get",
+            "cadence:agent_profile_list",
+            "BASIC_CATALOG",
+            "business_and_faqs",
+            "tone_and_rules",
+            "agent_profile_propose_create",
+            "bind_default_agent_install_ids",
+            "waba_policy",
+            "whatsapp_auto_reply",
+            "whatsapp.knowledge.upsert",
+            "whatsapp.ai_policy.set",
+            "agent_profile_propose_update",
+            "WABA Settings → Debug",
+            "Default app agent",
+        ):
+            self.assertIn(required, skill)
+        self.assertNotIn("Add another knowledge block", skill)
+
 
 if __name__ == "__main__":
     unittest.main()
