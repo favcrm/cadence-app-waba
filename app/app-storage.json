@@ -63,7 +63,7 @@
               "provider": { "enum": ["official", "linked"] },
               "conversation_id": { "type": "string", "minLength": 1, "maxLength": 256 },
               "message_id": { "type": "string", "minLength": 1, "maxLength": 256 },
-              "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+              "sha256": { "type": "string", "pattern": "^[0-9abcdef]{64}$" },
               "transcript": { "type": "string", "maxLength": 8000 },
               "transcribed_at": { "type": "integer", "minimum": 0, "maximum": 8640000000000000 }
             },
