@@ -1,0 +1,24 @@
+{
+  "version": 3,
+  "operations": [
+    {
+      "op": "create_table",
+      "table": "inbox_transcripts",
+      "columns": [
+        { "name": "provider", "type": "text", "nullable": false, "enum": ["official", "linked"] },
+        { "name": "conversation_id", "type": "text", "nullable": false, "max_length": 256 },
+        { "name": "message_id", "type": "text", "nullable": false, "max_length": 256 },
+        { "name": "sha256", "type": "text", "nullable": false, "max_length": 64 },
+        { "name": "transcript", "type": "text", "nullable": false, "max_length": 8000 },
+        { "name": "transcribed_at", "type": "integer", "nullable": false }
+      ]
+    },
+    {
+      "op": "create_index",
+      "table": "inbox_transcripts",
+      "name": "transcripts_provider_conv_msg",
+      "columns": ["provider", "conversation_id", "message_id"],
+      "unique": true
+    }
+  ]
+}

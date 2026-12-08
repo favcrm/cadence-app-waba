@@ -4,9 +4,11 @@ import { acceptComposeState,acceptPush,clearScope } from "./scope";
 type Pending = { resolve: (v: unknown) => void; reject: (e: unknown) => void; timer: ReturnType<typeof setTimeout> | undefined; kind: "call" | "slot"; crm: boolean };
 export type DownloadedWhatsAppMedia = { bytes: ArrayBuffer; mimeType: string; fileName: string | null; sha256: string };
 export type SavedWhatsAppMedia = { saved: true; mimeType: string; fileName: string; sha256: string };
+export type TranscribedWhatsAppMedia = { text: string; durationSeconds: number; sha256: string };
 type MediaPending =
   | { kind: "inline"; resolve: (v: DownloadedWhatsAppMedia) => void; reject: (e: unknown) => void; timer: ReturnType<typeof setTimeout> }
   | { kind: "download"; resolve: (v: SavedWhatsAppMedia) => void; reject: (e: unknown) => void; timer: ReturnType<typeof setTimeout> };
+type TranscribePending = { resolve: (v: TranscribedWhatsAppMedia) => void; reject: (e: unknown) => void; timer: ReturnType<typeof setTimeout> };
 const LINKED_MEDIA_MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const LINKED_MEDIA_MAX_BYTES = 10 * 1024 * 1024;
 const SHA256_RE = /^[0-9a-f]{64}$/;
@@ -90,6 +92,7 @@ class Channel {
   private replyLayoutSupported = false;
   private replyOverlaySupported = false;
   private mediaDownloadSupported = false;
+  private mediaTranscribeSupported = false;
   private pdfPreviewSupported = false;
   private uxSupported = false;
   private drafts: Record<string, string> = EMPTY_DRAFTS;
@@ -151,6 +154,7 @@ class Channel {
   private pending = new Map<string, Pending>();
   private expiredCrm = new Set<string>();
   private mediaPending = new Map<string, MediaPending>();
+  private transcribePending = new Map<string, TranscribePending>();
   get hostUx(): boolean { return this.uxSupported && !this.retired; }
   getDrafts = (): Record<string, string> => (this.retired ? EMPTY_DRAFTS : this.drafts);
   subscribeDrafts = (listener: () => void): (() => void) => {
@@ -181,6 +185,7 @@ class Channel {
     });
   }
   get hostMediaDownload(): boolean { return this.mediaDownloadSupported && !this.retired; }
+  get hostMediaTranscribe(): boolean { return this.mediaTranscribeSupported && !this.retired; }
   get hostPdfPreview(): boolean { return this.pdfPreviewSupported && !this.retired; }
   previewPdf(conversationId: string, messageId: string, provider?: "linked" | "official"): void {
     if (!this.port || this.retired || !this.pdfPreviewSupported) return;
@@ -198,6 +203,39 @@ class Channel {
   }
   saveMedia(conversationId: string, messageId: string, provider?: "linked" | "official"): Promise<SavedWhatsAppMedia> {
     return this.requestMedia("download", conversationId, messageId, provider);
+  }
+  transcribeMedia(
+    conversationId: string,
+    messageId: string,
+    provider?: "linked" | "official",
+    language?: "" | "en" | "zh",
+  ): Promise<TranscribedWhatsAppMedia> {
+    if (!this.port || this.retired || !this.mediaTranscribeSupported) {
+      return Promise.reject(new ApiError("Voice transcription bridge is unavailable.", 503, { code: "unavailable" }));
+    }
+    if (!printableBounded(conversationId, 256) || !printableBounded(messageId, 256)) {
+      return Promise.reject(new ApiError("Invalid WhatsApp media identifier.", 400, { code: "invalid_request" }));
+    }
+    if (this.transcribePending.size >= 2) {
+      return Promise.reject(new ApiError("Too many transcriptions in progress.", 429, { code: "busy" }));
+    }
+    const id = `waba-${++this.serial}`;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.transcribePending.delete(id);
+        reject(new ApiError("Voice transcription timed out.", TIMEOUT_STATUS, { code: "timeout" }));
+      }, 120_000);
+      this.transcribePending.set(id, { resolve, reject, timer });
+      this.port!.postMessage({
+        v: 2,
+        op: "whatsapp-media-transcribe",
+        id,
+        conversation_id: conversationId,
+        message_id: messageId,
+        ...(provider === "official" ? { provider: "official" } : {}),
+        ...(language !== undefined ? { language } : {}),
+      });
+    });
   }
   private requestMedia(kind: "inline", conversationId: string, messageId: string, provider?: "linked" | "official"): Promise<DownloadedWhatsAppMedia>;
   private requestMedia(kind: "download", conversationId: string, messageId: string, provider?: "linked" | "official"): Promise<SavedWhatsAppMedia>;
@@ -254,6 +292,7 @@ class Channel {
     this.replyLayoutSupported = this.replyAvailabilitySupported && new URLSearchParams(window.location.search).get("wa_compose_layout") === "1";
     this.replyOverlaySupported = this.replyLayoutSupported && new URLSearchParams(window.location.search).get("wa_compose_inset_ack") === "1";
     this.mediaDownloadSupported = new URLSearchParams(window.location.search).get("wa_media_download") === "1";
+    this.mediaTranscribeSupported = new URLSearchParams(window.location.search).get("wa_media_transcribe") === "1";
     this.pdfPreviewSupported = new URLSearchParams(window.location.search).get("wa_pdf_preview") === "1";
     this.uxSupported = new URLSearchParams(window.location.search).get("wa_ux") === "1";
     const accepts = [
@@ -264,6 +303,7 @@ class Channel {
       ...(this.replyAvailabilitySupported ? ["screen-whatsapp-reply-availability.v1"] : []),
       ...(this.replyLayoutSupported ? [this.replyOverlaySupported ? "screen-whatsapp-reply-layout.v2" : "screen-whatsapp-reply-layout.v1"] : []),
       ...(this.mediaDownloadSupported ? ["screen-whatsapp-media.v1"] : []),
+      ...(this.mediaTranscribeSupported ? ["screen-whatsapp-transcribe.v1"] : []),
       ...(this.pdfPreviewSupported ? ["screen-whatsapp-pdf-preview.v1"] : []),
       ...(this.uxSupported ? ["screen-whatsapp-ux.v1"] : []),
     ];
@@ -367,6 +407,35 @@ class Channel {
       clearTimeout(m.timer);
       this.mediaPending.delete(data.id);
       m.resolve({ bytes: data.bytes, mimeType: data.mime_type, fileName: data.file_name, sha256: data.sha256 });
+      return;
+    }
+    if (data.op === "whatsapp-media-transcribe-reply") {
+      if (!this.mediaTranscribeSupported || typeof data.id !== "string") throw invalid();
+      const t = this.transcribePending.get(data.id);
+      if (!t) throw invalid();
+      if (data.ok === false) {
+        if (!exact(data, ["v", "op", "id", "ok", "refusal"])) throw invalid();
+        const err = refusal(data.refusal);
+        clearTimeout(t.timer);
+        this.transcribePending.delete(data.id);
+        t.reject(err);
+        if (err.code === "unauthorized" || err.code === "forbidden") this.retire(err);
+        return;
+      }
+      if (
+        data.ok !== true ||
+        !exact(data, ["v", "op", "id", "ok", "text", "duration_seconds", "sha256"]) ||
+        typeof data.text !== "string" ||
+        data.text.length > 262_144 ||
+        typeof data.duration_seconds !== "number" ||
+        !Number.isSafeInteger(data.duration_seconds) ||
+        data.duration_seconds < 0 ||
+        typeof data.sha256 !== "string" ||
+        !SHA256_RE.test(data.sha256)
+      ) throw invalid();
+      clearTimeout(t.timer);
+      this.transcribePending.delete(data.id);
+      t.resolve({ text: data.text, durationSeconds: data.duration_seconds, sha256: data.sha256 });
       return;
     }
     if (data.op === "whatsapp-open-thread") {
@@ -473,6 +542,8 @@ class Channel {
     this.expiredCrm.clear();
     for (const m of this.mediaPending.values()) { clearTimeout(m.timer); m.reject(error); }
     this.mediaPending.clear();
+    for (const t of this.transcribePending.values()) { clearTimeout(t.timer); t.reject(error); }
+    this.transcribePending.clear();
     clearScope(error.message);
     this.announceReplyAvailability();
     this.draftListeners.forEach(listener => listener());

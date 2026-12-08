@@ -233,6 +233,15 @@ html[data-theme="light"] .waba-tick[data-state="read"] { color: #0369a1; }
 .waba-voice-bar { flex: 1; min-width: 2px; border-radius: 999px; background: color-mix(in srgb, var(--color-ink-100) 22%, transparent); transition: background-color 0.12s ease; }
 .waba-voice-bar[data-played="true"] { background: var(--color-accent); }
 .waba-voice-foot { display: flex; align-items: center; justify-content: space-between; gap: 0.375rem; color: var(--color-ink-400); font-size: var(--text-micro); font-variant-numeric: tabular-nums; }
+.waba-voice-transcribe-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; height: 1.75rem; min-width: 2rem; padding: 0 0.5rem; border: 1px solid color-mix(in srgb, var(--color-edge) 45%, transparent); border-radius: 999px; background: color-mix(in srgb, var(--color-ink-850) 75%, transparent); color: var(--color-ink-200); font: 500 var(--text-micro)/1 var(--font-sans); white-space: nowrap; cursor: pointer; }
+.waba-voice-transcribe-btn:hover:not(:disabled) { border-color: var(--color-accent); color: var(--color-accent); }
+.waba-voice-transcribe-btn[data-done="true"] { border-color: color-mix(in srgb, var(--color-accent) 42%, transparent); color: var(--color-accent); }
+.waba-voice-transcribe-btn:disabled { opacity: 0.65; cursor: progress; }
+.waba-voice-transcript { display: grid; gap: 0.25rem; padding: 0.4375rem 0.5625rem; border-radius: 0.5rem; background: color-mix(in srgb, var(--color-ink-900) 72%, transparent); border: 1px solid color-mix(in srgb, var(--color-edge) 24%, transparent); }
+.waba-voice-transcript-text { margin: 0; font-size: var(--text-body); line-height: 1.45; white-space: pre-wrap; word-break: break-word; }
+.waba-voice-transcript-empty { margin: 0; font-size: var(--text-micro); }
+.waba-voice-copy-btn { justify-self: end; padding: 0.125rem 0.375rem; border: 0; border-radius: 0.25rem; background: transparent; color: var(--color-ink-400); font: 500 var(--text-micro)/1.2 var(--font-sans); cursor: pointer; }
+.waba-voice-copy-btn:hover { color: var(--color-accent); }
 
 .waba-doc-card { display: flex; align-items: center; gap: 0.625rem; padding: 0.375rem 0.4375rem; border-radius: 0.5625rem; background: color-mix(in srgb, var(--color-ink-875) 68%, var(--color-ink-950)); border: 1px solid color-mix(in srgb, var(--color-edge) 22%, transparent); min-width: 0; }
 .waba-doc-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 0.625rem; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; border-radius: 0.4375rem; }
