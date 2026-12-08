@@ -92,6 +92,9 @@ agents can open WhatsApp threads live on Cadence Canvas via `canvas_open`:
   On a compatible host, linked-device threads support viewing full inbound
   images, playing voice notes/audio and video inline, saving inbound documents
   and media, and attaching media from the board reply composer.
+  On hosts advertising `screen-whatsapp-transcribe.v1`, owners can also
+  transcribe voice notes and audio messages on demand; completed transcripts
+  are cached in `inbox_transcripts` (`app-storage/v1`).
   On a compatible host, an owner replying in an existing linked-device thread
   types in the board composer and presses Send or Enter once; Shift+Enter adds
   a line. The board confirms the exact recipient and edited text before sending.

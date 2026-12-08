@@ -2,8 +2,8 @@
   "contract": "app-storage/v1",
   "app": "waba",
   "record_kind": "inbox_settings",
-  "schema_version": 2,
-  "compatible_schema_versions": [1, 2],
+  "schema_version": 3,
+  "compatible_schema_versions": [1, 2, 3],
   "default_table": "inbox_settings",
   "tables": {
     "inbox_work": {
@@ -49,6 +49,29 @@
           }
         }
       }
+    },
+    "inbox_transcripts": {
+      "read_role": "owner",
+      "immutable_columns": ["provider", "conversation_id", "message_id"],
+      "write_schema": {
+        "type": "object",
+        "required": ["after"],
+        "properties": {
+          "after": {
+            "type": "object",
+            "properties": {
+              "provider": { "enum": ["official", "linked"] },
+              "conversation_id": { "type": "string", "minLength": 1, "maxLength": 256 },
+              "message_id": { "type": "string", "minLength": 1, "maxLength": 256 },
+              "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+              "transcript": { "type": "string", "maxLength": 8000 },
+              "transcribed_at": { "type": "integer", "minimum": 0, "maximum": 8640000000000000 }
+            },
+            "required": ["provider", "conversation_id", "message_id", "sha256", "transcript", "transcribed_at"],
+            "additionalProperties": false
+          }
+        }
+      }
     }
   },
   "migrations": [
@@ -61,6 +84,11 @@
       "version": 2,
       "path": "storage/002-inbox-work.json",
       "sha256": "sha256:63929f698a1369ef79b4350937580770b591347a7e1ab727c2bcf0a8a89f91c2"
+    },
+    {
+      "version": 3,
+      "path": "storage/003-inbox-transcripts.json",
+      "sha256": "sha256:d6a4f7e461ef05ed0cbf2d2219454dd6b212bffdd09c54cc253317a8a4fabd26"
     }
   ]
 }

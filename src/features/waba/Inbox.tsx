@@ -6,6 +6,7 @@ import { findReadObservation,getScope,routable,useOnPush,useScope,type DisplaySc
 import { serviceCall,serviceSlot } from "../../bridge/services";
 import ContactDrawer,{ threadStateLabel } from "./ContactDrawer";
 import { dueLabel,effectiveThreadState,listThreadWork,saveThreadWork,validWorkRef,type ThreadState,type ThreadWork } from "./inboxWork";
+import { listConversationTranscripts, saveMessageTranscript } from "./inboxTranscripts";
 import { useWorkBrowse } from "./useWorkBrowse";
 import { useLivePoll } from "./useLivePoll";
 import { refreshPage } from "./paging";
@@ -911,6 +912,8 @@ function Thread({ scope, id, initial, preview, initialUnread, inboxScope, work, 
   const [loadedMedia, setLoadedMedia] = useState<Map<string, LoadedInlineMedia>>(() => new Map());
   const [lightboxId, setLightboxId] = useState<string | null>(null);
   const hostMediaDownload = useSyncExternalStore(channel.subscribeReplyAvailability, () => channel.hostMediaDownload);
+  const hostMediaTranscribe = useSyncExternalStore(channel.subscribeReplyAvailability, () => channel.hostMediaTranscribe);
+  const [transcripts, setTranscripts] = useState<Map<string, string>>(() => new Map());
   useEffect(() => {
     mediaMounted.current = true;
     const urls = mediaUrls.current;
@@ -927,6 +930,26 @@ function Thread({ scope, id, initial, preview, initialUnread, inboxScope, work, 
     };
   }, []);
   const mediaProvider: "linked" | "official" = scope.provider === "linked" ? "linked" : "official";
+  useEffect(() => {
+    let cancelled = false;
+    setTranscripts(new Map());
+    void listConversationTranscripts(scope, mediaProvider, id).then(map => {
+      if (!cancelled) setTranscripts(map);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [scope, mediaProvider, id]);
+  const handleTranscript = useCallback((messageId: string, text: string, sha256: string) => {
+    setTranscripts(current => new Map(current).set(messageId, text));
+    void saveMessageTranscript(scope, {
+      provider: mediaProvider,
+      conversationId: id,
+      messageId,
+      sha256,
+      transcript: text,
+    });
+  }, [scope, mediaProvider, id]);
   const runInlineFetch = useCallback((messageId: string): Promise<LoadedInlineMedia> => {
     const active = inlineInFlight.current.get(messageId);
     if (active) return active;
@@ -1786,10 +1809,13 @@ function Thread({ scope, id, initial, preview, initialUnread, inboxScope, work, 
                                   media={m.media}
                                   loaded={loadedMedia.get(m.id) ?? null}
                                   canDownload={hostMediaDownload}
+                                  canTranscribe={hostMediaTranscribe}
+                                  transcript={transcripts.get(m.id)}
                                   zh={zh}
                                   unavailable={unavailablePreview}
                                   onLoadInline={loadInlineMedia}
                                   onOpenLightbox={() => setLightboxId(m.id)}
+                                  onTranscript={handleTranscript}
                                 />
                               : m.previewJpeg
                                 ? <PhotoPreview key={m.previewJpeg} jpeg={m.previewJpeg} label={zh ? "相片預覽" : "Photo preview"} unavailable={unavailablePreview} />
@@ -1974,10 +2000,13 @@ function LinkedMediaMessage({
   media,
   loaded,
   canDownload,
+  canTranscribe,
+  transcript,
   zh,
   unavailable,
   onLoadInline,
   onOpenLightbox,
+  onTranscript,
 }: {
   conversationId: string;
   provider: "linked" | "official";
@@ -1985,10 +2014,13 @@ function LinkedMediaMessage({
   media: LinkedMediaInfo;
   loaded: { url: string; mimeType: string; fileName: string | null } | null;
   canDownload: boolean;
+  canTranscribe: boolean;
+  transcript?: string;
   zh: boolean;
   unavailable: string;
   onLoadInline: (messageId: string, priority?: "user" | "auto") => Promise<{ url: string; mimeType: string; fileName: string | null }>;
   onOpenLightbox: () => void;
+  onTranscript: (messageId: string, text: string, sha256: string) => void;
 }) {
   const [loadingInline, setLoadingInline] = useState(false);
   const [autoFailed, setAutoFailed] = useState(false);
@@ -1996,6 +2028,10 @@ function LinkedMediaMessage({
   const [saving, setSaving] = useState(false);
   const [savedName, setSavedName] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [transcribing, setTranscribing] = useState(false);
+  const [transcribeError, setTranscribeError] = useState<string | null>(null);
+  const [transcriptOpen, setTranscriptOpen] = useState(true);
+  const [copiedTranscript, setCopiedTranscript] = useState(false);
   const autoTriedRef = useRef<string | null>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const pendingAudioPlay = useRef(false);
@@ -2005,6 +2041,9 @@ function LinkedMediaMessage({
 
   useEffect(() => {
     setAutoFailed(false);
+    setTranscribeError(null);
+    setCopiedTranscript(false);
+    setTranscriptOpen(true);
   }, [message.id]);
 
   useEffect(() => {
@@ -2074,6 +2113,25 @@ function LinkedMediaMessage({
       setSaveError(errorText(e, zh ? "無法下載檔案。" : "Couldn’t save attachment."));
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function transcribeAudio() {
+    if (transcript !== undefined) {
+      setTranscriptOpen(v => !v);
+      return;
+    }
+    if (transcribing) return;
+    setTranscribing(true);
+    setTranscribeError(null);
+    try {
+      const result = await channel.transcribeMedia(conversationId, message.id, provider);
+      setTranscriptOpen(true);
+      onTranscript(message.id, result.text, result.sha256);
+    } catch (e) {
+      setTranscribeError(errorText(e, zh ? "無法轉錄語音。" : "Couldn’t transcribe audio."));
+    } finally {
+      setTranscribing(false);
     }
   }
 
@@ -2213,6 +2271,26 @@ function LinkedMediaMessage({
             {byteText && <span>{byteText}</span>}
           </div>
         </div>
+        {canTranscribe && (
+          <button
+            type="button"
+            className="waba-voice-transcribe-btn"
+            data-done={transcript !== undefined ? "true" : undefined}
+            aria-label={transcript !== undefined
+              ? (transcriptOpen ? (zh ? "隱藏文字" : "Hide text") : (zh ? "顯示文字" : "Show text"))
+              : (zh ? "轉文字" : "Transcribe")}
+            aria-expanded={transcript !== undefined ? transcriptOpen : undefined}
+            disabled={transcribing}
+            aria-busy={transcribing || undefined}
+            onClick={() => { void transcribeAudio(); }}
+          >
+            {transcribing
+              ? <span className="waba-inline-spin" aria-hidden="true" />
+              : transcript !== undefined
+              ? (transcriptOpen ? (zh ? "隱藏" : "Hide") : (zh ? "文字" : "Text"))
+              : (zh ? "轉文字" : "Transcribe")}
+          </button>
+        )}
         <button
           type="button"
           className="waba-media-icon-btn"
@@ -2226,7 +2304,29 @@ function LinkedMediaMessage({
           {saveIcon}
         </button>
       </div>
+      {transcript !== undefined && transcriptOpen && (
+        <div className="waba-voice-transcript">
+          {transcript.trim()
+            ? <>
+                <p className="waba-voice-transcript-text">{transcript}</p>
+                <button
+                  type="button"
+                  className="waba-voice-copy-btn"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(transcript).then(() => {
+                      setCopiedTranscript(true);
+                      setTimeout(() => setCopiedTranscript(false), 1500);
+                    }).catch(() => undefined);
+                  }}
+                >
+                  {copiedTranscript ? (zh ? "已複製" : "Copied") : (zh ? "複製" : "Copy")}
+                </button>
+              </>
+            : <p className="waba-muted waba-voice-transcript-empty">{zh ? "未偵測到語音內容。" : "No speech detected."}</p>}
+        </div>
+      )}
       {inlineError && <ErrorNotice bare>{inlineError}</ErrorNotice>}
+      {transcribeError && <ErrorNotice bare>{transcribeError}</ErrorNotice>}
       {saveError && <ErrorNotice bare>{saveError}</ErrorNotice>}
       {caption}
     </div>;
