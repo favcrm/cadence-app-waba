@@ -2,7 +2,7 @@
 app: waba
 title: WhatsApp Business
 version: '0.5.19'
-summary: Use the official WhatsApp Business connection or a test-only linked device for the inbox and owner-approved replies. The app holds no credentials.
+summary: Manage WhatsApp Business customer chats, approved templates, broadcasts, and AI-assisted replies with full owner approval.
 needs:
   connections: []
   requires:
@@ -13,21 +13,44 @@ listing:
   tags: [whatsapp, inbox, messaging]
   publisher:
     name: Cadence
-  about: WhatsApp Business connects a FavCRM WhatsApp number to Cadence. A separate linked-device connection is available for disposable-account testing only. Read conversations and approve the exact recipient and text before sending. Templates, broadcasts and the AI agent use the official connection.
+  about: WhatsApp Business brings your official WhatsApp Business inbox, approved message templates, scheduled broadcasts, and AI customer support into one Cadence workspace. Read customer threads in real time, link CRM contacts, review AI-drafted replies or grounded auto-replies, and approve every outbound message, template, or campaign before it is sent.
   can:
-    - Read the Official Inbox, link an existing CRM customer, and view their tags
-    - Draft a reply with the assistant, then send only the text you approve
-    - Take a conversation over from the AI and hand it back
-    - Send approved templates, also when the 24-hour window is closed
-    - Send a broadcast you approve, now or scheduled
+    - Read customer conversations, link CRM contacts, and view their tags
+    - Draft or auto-reply with the specialist AI while keeping owner approval
+    - Switch AI between Off, Read-only, Mention, Assist, and Auto per chat
+    - Send approved templates even when the 24-hour reply window is closed
+    - Send or schedule approved broadcasts with per-recipient results
   data:
     stores:
       - Assistant reply drafts, the selected inbox provider and the AI reply mode
       - Explicit links between Official Inbox conversations and CRM customers; CRM remains the source of customer tags
-      - Official data stays in FavCRM; linked-device message contents and identifiers are encrypted
+      - Connected WhatsApp Business data stays in your business account; linked-device messages are encrypted
       - Linked-inbox names, statuses, follow-up dates and internal notes are visible only to workspace owners
       - Linked-device activity timestamps are indexed locally in plaintext
     personal: true
+  i18n:
+    zh-HK:
+      title: WhatsApp Business 商業收件匣
+      tagline: 統一管理 WhatsApp 商業對話，結合 AI 草擬與專員級自動回覆
+      summary: 在 Cadence 統一管理官方 WhatsApp Business 收件匣、已核准範本、群發訊息與 AI 客服回覆；可於對話中隨時切換五段模式，並保留工作區擁有人審批把關。
+      about: WhatsApp Business 將您的官方 WhatsApp 商業收件匣、已核准訊息範本、排程群發及專屬 AI 客服整合至同一 Cadence 工作區。您可即時查閱客戶對話、連結 CRM 客戶檔案與標籤，並為每段對話設定關閉、唯讀、提及、輔助草擬或自動回覆模式；所有手動回覆、範本及群發活動在發出前均須經工作區擁有人確認。
+      can:
+        - 即時查閱客戶對話、連結現有 CRM 客戶並檢視客戶標籤
+        - 由專屬 AI 客服擬寫草稿或根據知識庫自動回覆，並保留擁有人審批
+        - 針對個別對話切換五段 AI 模式，人手回覆後自動暫停 30 分鐘
+        - 即使超過 24 小時回覆時段，仍可發送已核准的 WhatsApp 範本
+        - 發送或排程經審批的群發訊息，並即時追蹤每位收件人的送達狀態
+    zh-TW:
+      title: WhatsApp Business 商業收件匣
+      tagline: 統一管理 WhatsApp 商業對話，結合 AI 草擬與專員級自動回覆
+      summary: 在 Cadence 統一管理官方 WhatsApp Business 收件匣、已核准範本、群發訊息與 AI 客服回覆；可於對話中隨時切換五段模式，並保留工作區負責人審批把關。
+      about: WhatsApp Business 將您的官方 WhatsApp 商業收件匣、已核准訊息範本、排程群發與專屬 AI 客服整合至同一 Cadence 工作區。您可即時查閱客戶對話、連結 CRM 客戶檔案與標籤，並為每段對話設定關閉、唯讀、提及、輔助草擬或自動回覆模式；所有手動回覆、範本與群發活動在發出前皆須經工作區負責人確認。
+      can:
+        - 即時查閱客戶對話、連結現有 CRM 客戶並檢視客戶標籤
+        - 由專屬 AI 客服擬寫草稿或依據知識庫自動回覆，並保留負責人審批
+        - 針對個別對話切換五段 AI 模式，人工回覆後自動暫停 30 分鐘
+        - 即使超過 24 小時回覆時段，仍可發送已核准的 WhatsApp 範本
+        - 發送或排程經審批的群發訊息，並即時追蹤每位收件人的送達狀態
 ---
 
 # WhatsApp Business
@@ -131,29 +154,32 @@ agents can open WhatsApp threads live on Cadence Canvas via `canvas_open`:
   "scheduled" is never a delivery. Meta charges the
   WhatsApp Business Account per delivered marketing message.
 
-- **AI agent.** On compatible hosts (`whatsapp.ai_rules.*`,
-  `whatsapp.ai_pause.set`), an owner can configure a 5-mode Workspace Default
-  ladder (`Off`, `Read-only`, `Mention`, `Assist`, `Auto`) plus Channel defaults
-  and Tag or Chat overrides (older hosts fall back to copilot or human-only
-  mode). In the Inbox, a compact per-chat AI popover shows the effective mode,
-  rule source, per-chat override controls, and active AI pauses (including the
-  30-minute auto-pause after a human reply, with manual Pause and Resume). On
-  Official API in `Assist`/`Auto`/copilot mode, the Inbox offers "Draft with
-  assistant": the operator confirms the guidance in the host card, the
-  Assistant reads this one conversation (last 20 text messages, phone masked)
-  and parks a draft. Parked drafts (`whatsapp.reply.draft`, read/discard via
-  `whatsapp.draft.show` and `whatsapp.draft.discard`) surface as a
-  ghost-placeholder draft in the Inbox composer (`Tab` accepts into editable
-  text, `Esc` dismisses), or beside the board composer with Insert/Copy and
-  Discard; a successful send discards the Official draft. Members see controls
-  read-only.
+- **AI agent.** All WhatsApp AI runs through the workspace's bound `@whatsapp-cs`
+  specialist profile (never falling back to Personal Assistant). On compatible
+  hosts (`whatsapp.ai_rules.*`, `whatsapp.ai_pause.set`), an owner can configure
+  a 5-mode Workspace Default ladder (`Off`, `Read-only`, `Mention`, `Assist`,
+  `Auto`) plus Channel defaults and Tag or Chat overrides (older hosts fall back
+  to copilot or human-only mode). In the Inbox, a single per-chat Cadence AI
+  popover shows the effective mode, rule source, per-chat override controls, and
+  active AI pauses (including the 30-minute auto-pause after a human reply, with
+  manual Pause and Resume). On Official API in `Assist`/`Auto`/copilot mode, the
+  Inbox offers "Draft with assistant": the operator confirms the guidance in the
+  host card, the Assistant reads this one conversation (last 20 text messages,
+  phone masked) and parks a draft. Parked drafts (`whatsapp.reply.draft`,
+  read/discard via `whatsapp.draft.show` and `whatsapp.draft.discard`) surface
+  as a ghost-placeholder draft in the Inbox composer (`Tab` accepts into
+  editable text, `Esc` dismisses), or beside the board composer with Insert/Copy
+  and Discard; a successful send discards the Official draft. Members see
+  controls read-only.
 
-- **Takeover.** A taken-over conversation shows "Taken over" (FavCRM's AI is
-  paused there). "Take over" pauses it; the app also does so just before your
-  first reply on a conversation that is not taken over, and prepares nothing
-  if that fails. "Hand back to AI" opens a host card; confirming lets FavCRM's
-  AI reply automatically again, and the host refuses it, with its reason, if
-  the takeover changed meanwhile. Members see the banner only.
+- **Takeover (older hosts without 5-mode AI rules).** When a host does not
+  advertise `whatsapp.ai_rules.*`, a taken-over conversation shows "AI paused"
+  / "Taken over" (legacy FavCRM AI is paused there), "Take over" pauses it on
+  reply, and "Hand back to AI" opens a host card to resume. On hosts with
+  Cadence 5-mode AI control, legacy FavCRM takeover/hand-back controls are hidden
+  so operators interact exclusively with Cadence's single AI control popover
+  (`@whatsapp-cs` + 5-mode + 30-minute human auto-pause). Members see the banner
+  only.
 
 Members see every page read-only: the host grants them the reads only,
 so the composer, the connect action and every draft, test, send and

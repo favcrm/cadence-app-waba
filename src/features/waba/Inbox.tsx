@@ -1496,7 +1496,7 @@ function Thread({ scope, id, initial, preview, initialUnread, inboxScope, work, 
           <span className="waba-thread-identity"><span className="waba-thread-title">{title === phone ? <bdi dir="ltr">{phone}</bdi> : title}</span>{subtitle !== title && <small className="waba-muted">{phone ? <bdi dir="ltr">{phone}</bdi> : subtitle}</small>}</span>
         </button> : title}
       </h2>
-      {c?.handoffAt && <span className="waba-handoff-pill" title={`${zh ? "人工接手於" : "Taken over since"} ${when(c.handoffAt)}`}>
+      {!aiControl && c?.handoffAt && <span className="waba-handoff-pill" title={`${zh ? "人工接手於" : "Taken over since"} ${when(c.handoffAt)}`}>
         <span className="waba-work-dot" aria-hidden="true" />
         <span>{zh ? "人工接手" : "AI paused"}</span>
       </span>}
@@ -1561,7 +1561,7 @@ function Thread({ scope, id, initial, preview, initialUnread, inboxScope, work, 
             </button>
             {aiPopOpen && <div className="waba-ai-pop" role="dialog" aria-label={zh ? "對話 AI 控制" : "Chat AI control"}>
               <div className="waba-ai-pop-head">
-                <strong>{zh ? "AI 回覆模式" : "AI control"}</strong>
+                <strong>{zh ? "Cadence AI (@whatsapp-cs)" : "Cadence AI (@whatsapp-cs)"}</strong>
                 <span className="waba-muted">{eff.sourceLabel}</span>
               </div>
               <div className="waba-ai-ladder" role="radiogroup" aria-label={zh ? "對話 AI 模式" : "Chat AI mode"}>
@@ -1698,7 +1698,7 @@ function Thread({ scope, id, initial, preview, initialUnread, inboxScope, work, 
         </div>
       </div>
     </header>
-    {handoffNote && <div className="waba-reply-availability" role={handoffNote.ok ? "status" : "alert"}>
+    {!aiControl && handoffNote && <div className="waba-reply-availability" role={handoffNote.ok ? "status" : "alert"}>
       {handoffNote.ok
         ? <Notice state="taken-over">{handoffNote.text} <Button size="sm" variant="ghost" onClick={() => setHandoffNote(null)}>{zh ? "關閉" : "Dismiss"}</Button></Notice>
         : <ErrorNotice bare>{handoffNote.text} <Button size="sm" variant="ghost" onClick={() => setHandoffNote(null)}>{zh ? "關閉" : "Dismiss"}</Button></ErrorNotice>}

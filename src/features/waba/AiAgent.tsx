@@ -142,8 +142,8 @@ export default function AiAgent({
     <section className="waba-page waba-settings" aria-labelledby="waba-ai-title">
       <header className="waba-head">
         <div>
-          <h1 id="waba-ai-title" tabIndex={-1}>{zh ? "AI 助理控制" : "AI agent"}</h1>
-          <p className="waba-muted">{zh ? "規則優先順序：人工接手 / 暫停 > 對話 > 頻道 > 標籤 > 工作區預設。" : "Precedence: Human pause > Chat > Channel > Tag > Workspace default."}</p>
+          <h1 id="waba-ai-title" tabIndex={-1}>{zh ? "Cadence AI 客服 (@whatsapp-cs)" : "Cadence AI (@whatsapp-cs)"}</h1>
+          <p className="waba-muted">{zh ? "所有 WhatsApp AI 回覆與草稿均由工作區綁定的 @whatsapp-cs 專屬客服執行。優先順序：人工暫停 (30 分鐘) > 對話 > 頻道 > 標籤 > 工作區預設。" : "All WhatsApp AI drafts and replies run through your workspace @whatsapp-cs agent. Precedence: Human pause (30m) > Chat > Channel > Tag > Workspace default."}</p>
         </div>
       </header>
 

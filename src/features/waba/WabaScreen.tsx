@@ -276,7 +276,12 @@ export default function WabaScreen() {
   // chat brief/open and handoff controls remain Official-only.
   const showDrafts = mode === "copilot" && can("whatsapp.draft.show");
   const copilot = !linked && showDrafts;
-  const handoff = { set: !linked && can("whatsapp.handoff.set"), release: !linked && can("whatsapp.handoff.release") };
+  // When the host supports Cadence 5-mode AI control, Cadence is the single AI brain
+  // (@whatsapp-cs + 5-mode + 30-min human auto-pause), so hide legacy FavCRM handoff
+  // controls to avoid dual-AI confusion. Older hosts keep legacy handoff for compatibility.
+  const handoff = rulesEnabled
+    ? { set: false, release: false }
+    : { set: !linked && can("whatsapp.handoff.set"), release: !linked && can("whatsapp.handoff.release") };
   const assist = { show: showDrafts, brief: copilot && can("chat.whatsapp.brief"), open: copilot && can("chat.whatsapp.open"), discard: showDrafts && can("whatsapp.draft.discard") };
   const routeParamId = route.params?.id?.trim() || null;
   const rawFilter = route.params?.filter;
