@@ -16,8 +16,8 @@
     {
       "name": "client.js",
       "media_type": "text/javascript",
-      "size": 248228,
-      "sha256": "sha256:bae0a3c0c962d6267147c1ff556b3b5efb4cc5327e9eab06dc865a8fadb523d7"
+      "size": 248466,
+      "sha256": "sha256:84a5784ef1cedd1caa8caa3211a9c952aef133e6b68d45aa21c499ea3798d060"
     },
     {
       "name": "waba.css",
@@ -27,7 +27,7 @@
     }
   ],
   "provenance": {
-    "source_digest": "sha256:216a59ebfba3f211fda0132d37205907cee04ceaf44c54fd76e1105528bbbe08",
+    "source_digest": "sha256:1db87b87316517e500671f5fcf2470a81a15c444b367423e7fba2d38c916e5c8",
     "sdk_digest": "sha256:fd65c974511e63b3996e9fa7e438fb4e39df5f508d11636116ef150fcc123e35",
     "toolchain_digest": "sha256:e21cfc8222db408abe6ba5a482520639d9cf4b96481c19aff4b4246af8a65e42"
   },

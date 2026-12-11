@@ -888,6 +888,69 @@ class SkillsPackagingTests(unittest.TestCase):
             self.assertIn(required, skill)
         self.assertNotIn("Add another knowledge block", skill)
 
+    def test_waba_bilingual_listing_and_clean_copy(self):
+        import yaml
+
+        front_yaml, _ = pkg._split_front((REPO / "app" / "app.md").read_text(encoding="utf-8"))
+        doc = yaml.safe_load(front_yaml)
+        self.assertIsInstance(doc, dict)
+        self.assertLessEqual(len(doc["title"]), 80)
+        self.assertLessEqual(len(doc["summary"]), 160)
+
+        listing = doc["listing"]
+        self.assertLessEqual(len(listing["tagline"]), 80)
+        self.assertLessEqual(len(listing["about"]), 600)
+        self.assertGreaterEqual(len(listing["can"]), 1)
+        self.assertLessEqual(len(listing["can"]), 5)
+        for item in listing["can"]:
+            self.assertLessEqual(len(item), 100)
+
+        english_copy = "\n".join([
+            doc["summary"],
+            listing["tagline"],
+            listing["about"],
+            *listing["can"],
+            *(listing.get("data", {}).get("stores", []) or []),
+        ])
+        for jargon in ("FavCRM", "disposable-account", "holds no credentials"):
+            self.assertNotIn(jargon, english_copy)
+
+        i18n = listing.get("i18n")
+        self.assertIsInstance(i18n, dict)
+        for locale in ("zh-HK", "zh-TW"):
+            self.assertIn(locale, i18n)
+            entry = i18n[locale]
+            self.assertEqual(set(entry.keys()), {"title", "tagline", "summary", "about", "can"})
+            self.assertLessEqual(len(entry["title"]), 80)
+            self.assertLessEqual(len(entry["tagline"]), 80)
+            self.assertLessEqual(len(entry["summary"]), 280)
+            self.assertLessEqual(len(entry["about"]), 600)
+            self.assertGreaterEqual(len(entry["can"]), 1)
+            self.assertLessEqual(len(entry["can"]), 5)
+            for can_item in entry["can"]:
+                self.assertLessEqual(len(can_item), 100)
+                self.assertNotIn("\n", can_item)
+            for text_val in (entry["title"], entry["tagline"], entry["summary"], entry["about"], *entry["can"]):
+                self.assertTrue(text_val.strip())
+                self.assertNotIn("<", text_val)
+                self.assertNotIn(">", text_val)
+                self.assertNotIn("](", text_val)
+
+    def test_waba_single_ai_brain_and_handoff_gating(self):
+        waba_screen = (REPO / "src" / "features" / "waba" / "WabaScreen.tsx").read_text(encoding="utf-8")
+        inbox_tsx = (REPO / "src" / "features" / "waba" / "Inbox.tsx").read_text(encoding="utf-8")
+        ai_agent = (REPO / "src" / "features" / "waba" / "AiAgent.tsx").read_text(encoding="utf-8")
+        skill = (REPO / "app" / "skills" / "whatsapp-ops" / "SKILL.md").read_text(encoding="utf-8")
+
+        self.assertIn("rulesEnabled", waba_screen)
+        self.assertIn("{ set: false, release: false }", waba_screen)
+        self.assertIn("!aiControl && c?.handoffAt", inbox_tsx)
+        self.assertIn("!aiControl && handoffNote", inbox_tsx)
+        self.assertIn("@whatsapp-cs", inbox_tsx)
+        self.assertIn("@whatsapp-cs", ai_agent)
+        self.assertIn("Personal Assistant", skill)
+        self.assertIn("@whatsapp-cs", skill)
+
 
 if __name__ == "__main__":
     unittest.main()
