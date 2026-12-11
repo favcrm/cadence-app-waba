@@ -1,7 +1,7 @@
 ---
 app: waba
 title: WhatsApp Business
-version: '0.5.19'
+version: '0.5.20'
 summary: Manage WhatsApp Business customer chats, approved templates, broadcasts, and AI-assisted replies with full owner approval.
 needs:
   connections: []
